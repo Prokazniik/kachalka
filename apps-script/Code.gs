@@ -1,4 +1,4 @@
-// Качалка: скрипт Google Таблицы, версия 2.
+// Качалка: скрипт Google Таблицы, версия 3.
 // Вставьте вместо старого кода (Расширения -> Apps Script), сохраните, затем:
 // Начать развертывание -> Управление развертываниями -> карандаш -> Версия: Новая версия -> Развернуть.
 // Так адрес веб-приложения останется прежним.
@@ -7,7 +7,7 @@
 // Поэтому записи с разных телефонов не затирают друг друга.
 
 const SPREADSHEET_ID = "1XbAN6Chyb5cAEbehf5pNcGmg4Fd_UG1vBGgTG5Xmha8";
-const VERSION = 2;
+const VERSION = 3;
 
 const HEADERS = {
   Logs: ["id", "date", "workoutId", "exerciseId", "athleteId", "weight", "reps", "sets"],
@@ -54,7 +54,7 @@ function doPost(e) {
 
 // Повторная отправка того же изменения ничего не портит: строки заменяются, а не дублируются
 function applyChange(ss, change) {
-  const timeZone = ss.getSpreadsheetTimeZone();
+  const timeZone = getTimeZone(ss);
   const text = cell => toText(cell, timeZone);
 
   if (change.addExercises.length > 0) {
@@ -132,7 +132,7 @@ function seedEmptySpreadsheet(ss, request) {
 function handleLoad(params) {
   try {
     const ss = getSS(params);
-    const timeZone = ss.getSpreadsheetTimeZone();
+    const timeZone = getTimeZone(ss);
     const load = name => readRows(getSheet(ss, name)).map(row => {
       const item = {};
       HEADERS[name].forEach((key, i) => {
@@ -159,6 +159,11 @@ function handleLoad(params) {
 function getSS(params) {
   const active = SpreadsheetApp.getActiveSpreadsheet();
   return active || SpreadsheetApp.openById((params && params.spreadsheetId) || SPREADSHEET_ID);
+}
+
+// У таблицы может не быть часового пояса (null). Даты в ней тогда хранятся по Гринвичу.
+function getTimeZone(ss) {
+  return ss.getSpreadsheetTimeZone() || "GMT";
 }
 
 function getSheet(ss, name) {

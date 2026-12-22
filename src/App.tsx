@@ -692,7 +692,7 @@ export default function App() {
               <p className="text-sm text-gray-300">
                 {scriptVersion === null
                   ? 'Проверяем скрипт таблицы…'
-                  : scriptVersion >= 2
+                  : scriptVersion >= 3
                     ? '✓ Скрипт таблицы обновлён: записи с разных телефонов не затирают друг друга.'
                     : 'Скрипт таблицы старый. Замените его код на новый и разверните новую версию.'}
               </p>
