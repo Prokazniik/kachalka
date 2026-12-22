@@ -6,6 +6,7 @@
 export interface Athlete {
   id: string;
   name: string;
+  sessionPrice: number; // Rubles per workout
 }
 
 export interface Exercise {

@@ -1,4 +1,9 @@
 import { LogEntry, Exercise, Workout, ClosedExercise } from '../types';
+import { SEED_ATHLETES } from './dbService';
+import { Change, applyChange, withLocalChanges } from './syncQueue';
+
+export const getSessionPrice = (athleteId: string) =>
+  SEED_ATHLETES.find(a => a.id === athleteId)?.sessionPrice ?? 1750;
 
 // Storage keys
 const APPS_SCRIPT_URL_KEY = 'gym_tracker_apps_script_url';
@@ -101,7 +106,7 @@ export function generatePayRows(logs: LogEntry[], paidWorkouts: string[] = []) {
         date: dateStr,
         athleteId,
         status: isPaid ? 'Оплачено' : 'Не оплачено',
-        amount: 1750,
+        amount: getSessionPrice(athleteId),
       };
     }
   });
@@ -116,7 +121,7 @@ export function generatePayRows(logs: LogEntry[], paidWorkouts: string[] = []) {
         date,
         athleteId,
         status: 'Оплачено',
-        amount: 1750,
+        amount: getSessionPrice(athleteId),
       };
     } else {
       sessionsMap[key].status = 'Оплачено';
@@ -161,6 +166,12 @@ export function normalizeDate(val: any): string {
       const d = parts[2];
       return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     }
+  }
+
+  // A full timestamp is midnight in the sheet's time zone, which in UTC can be the day before
+  if (/^\d{4}-\d{2}-\d{2}T.*Z$/.test(str)) {
+    const d = new Date(str);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
 
   // 2. Handle standard YYYY-MM-DD (with optional time, e.g. from ISO or SQL formats)
@@ -298,7 +309,7 @@ export async function loadDataFromSpreadsheet(_spreadsheetId: string): Promise<{
       fetchSheetGviz(spreadsheetId, 'Exercises', ['id', 'name', 'defaultWeight', 'defaultReps', 'defaultSets', 'unit']),
       fetchSheetGviz(spreadsheetId, 'Workouts', ['id', 'name', 'exerciseIds']),
       fetchSheetGviz(spreadsheetId, 'Closed', ['athleteId', 'exerciseId', 'closedAt']),
-      fetchSheetGviz(spreadsheetId, 'Pay', ['sessionKey', 'date', 'athleteId', 'status', 'amount']).catch(() => [])
+      fetchSheetGviz(spreadsheetId, 'Pay', ['sessionKey', 'date', 'athleteId', 'status', 'amount'])
     ]);
     
     return {
@@ -373,58 +384,29 @@ export async function loadDataFromSpreadsheet(_spreadsheetId: string): Promise<{
   }
 }
 
-// Append log entry rows directly to the Google Sheet
-export async function appendLogEntries(_spreadsheetId: string, logs: LogEntry[]) {
-  if (logs.length === 0) return;
-  return await callAppsScript({
-    action: 'appendLogEntries',
-    spreadsheetId: _spreadsheetId,
-    logs,
-  });
+// Script versions before 2 ignore unknown actions and report success without a version number
+export async function getScriptVersion(): Promise<number> {
+  const result = await callAppsScript({ action: 'version', spreadsheetId: getActiveSpreadsheetId() });
+  return result.version || 1;
 }
 
-// Overwrite Logs Sheet entirely
-export async function overwriteLogs(_spreadsheetId: string, logs: LogEntry[]) {
-  return await callAppsScript({
-    action: 'overwriteLogs',
-    spreadsheetId: _spreadsheetId,
-    logs,
-  });
-}
+let isOldScript = false;
 
-// Overwrite Exercises Sheet entirely
-export async function overwriteExercises(_spreadsheetId: string, exercises: Exercise[]) {
-  return await callAppsScript({
-    action: 'overwriteExercises',
-    spreadsheetId: _spreadsheetId,
-    exercises,
-  });
-}
+export async function sendChange(change: Change): Promise<void> {
+  const spreadsheetId = getActiveSpreadsheetId();
 
-// Overwrite Workouts Sheet entirely
-export async function overwriteWorkouts(_spreadsheetId: string, workouts: Workout[]) {
-  return await callAppsScript({
-    action: 'overwriteWorkouts',
-    spreadsheetId: _spreadsheetId,
-    workouts,
-  });
-}
+  if (!isOldScript) {
+    const result = await callAppsScript({ action: 'applyChange', spreadsheetId, change });
+    if (result.version >= 2) return;
+    isOldScript = true;
+  }
 
-// Overwrite Closed Exercises Sheet entirely
-export async function overwriteClosed(_spreadsheetId: string, closed: ClosedExercise[]) {
-  return await callAppsScript({
-    action: 'overwriteClosed',
-    spreadsheetId: _spreadsheetId,
-    closed,
-  });
-}
-
-// Overwrite Pay Sheet entirely
-export async function overwritePay(_spreadsheetId: string, logs: LogEntry[], paidWorkouts: string[]) {
-  const payRows = generatePayRows(logs, paidWorkouts);
-  return await callAppsScript({
-    action: 'overwritePay',
-    spreadsheetId: _spreadsheetId,
-    payRows,
-  });
+  // The old script can only replace whole sheets. Put the change onto fresh data right before writing,
+  // so that only edits made within the same few seconds can collide.
+  const fresh = await loadDataFromSpreadsheet(spreadsheetId);
+  if (fresh.exercises.length === 0) {
+    throw new Error('Таблица прочиталась пустой, запись отменена.');
+  }
+  const next = applyChange(withLocalChanges(fresh), change);
+  await setupSpreadsheetAndSeed(spreadsheetId, next.exercises, next.workouts, next.logs, next.closed, next.paidWorkouts);
 }

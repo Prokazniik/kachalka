@@ -5,7 +5,7 @@ const SITE_URL = 'https://kachalka-seven.vercel.app/';
 // Telegram forbids web_app buttons in groups; this link opens the bot's Main Mini App instead
 const GROUP_APP_URL = 'https://t.me/kachalka_ai?startapp';
 
-const TEXT = '🏋️ Качалка: дневник тренировок Пети и Ромы. Откройте, чтобы записать тренировку или посмотреть статистику.';
+const TEXT = '🏋️ Качалка: дневник тренировок. Откройте, чтобы записать тренировку или посмотреть статистику.';
 
 export function buildReply(update) {
   const member = update?.my_chat_member;

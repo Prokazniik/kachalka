@@ -7,6 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, ChevronLeft, Dumbbell, LayoutGrid, Lock, Play, RotateCcw, Trash2, Unlock } from 'lucide-react';
 import { Athlete, Exercise, LogEntry, ClosedExercise } from '../types';
 import { findPreviousResult } from '../services/dbService';
+import { logKey } from '../services/syncQueue';
 import { LIBRARY_EXERCISES, findCatalogItem } from '../services/exerciseCatalog';
 import {
   SessionState,
@@ -16,7 +17,9 @@ import {
   saveSessionState,
   toLocalDateString,
 } from '../services/sessionStore';
+import AthletePicker from './AthletePicker';
 import DatePicker from './DatePicker';
+import { getAthleteStyle } from '../services/athleteStyles';
 import ExercisePicker from './ExercisePicker';
 
 interface WorkoutTrackerProps {
@@ -24,7 +27,7 @@ interface WorkoutTrackerProps {
   exercises: Exercise[];
   logs: LogEntry[];
   closed: ClosedExercise[];
-  onSaveWorkout: (date: string, newLogs: LogEntry[], newExercises: Exercise[]) => void;
+  onSaveWorkout: (date: string, newLogs: LogEntry[], newExercises: Exercise[], knownLogKeys: string[]) => void;
   onDeleteWorkout: (date: string) => void;
   onToggleCloseExercise: (athleteId: string, exerciseId: string) => void;
   onAddExercise: (exercise: Exercise) => void;
@@ -84,7 +87,7 @@ function StepperField({ label, value, step, bigStep, inputStep, onChange }: Step
 }
 
 export default function WorkoutTracker({
-  athletes,
+  athletes: allAthletes,
   exercises,
   logs,
   closed,
@@ -95,6 +98,7 @@ export default function WorkoutTracker({
 }: WorkoutTrackerProps) {
   const [state, setState] = useState<SessionState>(loadSessionState);
   const [startDate, setStartDate] = useState(() => state.activeDate ?? toLocalDateString(new Date()));
+  const [pickedAthleteIds, setPickedAthleteIds] = useState<string[] | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => saveSessionState(state), [state]);
@@ -114,6 +118,31 @@ export default function WorkoutTracker({
     const ids = new Set(logs.filter(log => log.date === forDate).map(log => log.exerciseId));
     return [...ids].map(id => exercises.find(ex => ex.id === id)).filter((ex): ex is Exercise => !!ex);
   };
+
+  const loggedAthleteIds = (forDate: string) =>
+    allAthletes.map(a => a.id).filter(id => logs.some(log => log.date === forDate && log.athleteId === id));
+
+  // Whoever trained on this date, otherwise whoever came last time
+  const getDefaultAthleteIds = (forDate: string): string[] => {
+    const onDate = loggedAthleteIds(forDate);
+    if (onDate.length > 0) return onDate;
+    const lastDate = logs.reduce((max, log) => (log.date > max ? log.date : max), '');
+    const last = loggedAthleteIds(lastDate);
+    return last.length > 0 ? last : allAthletes.map(a => a.id);
+  };
+
+  const getLogKeys = (forDate: string) => logs.filter(log => log.date === forDate).map(logKey);
+
+  // A saved workout follows the data: what was entered on another phone shows up here
+  useEffect(() => {
+    if (!date || !session?.saved) return;
+    const union = (own: string[], added: string[]) => [...new Set([...own, ...added])];
+    updateSession({
+      exerciseIds: union(session.exerciseIds, loggedExercises(date).map(ex => ex.id)),
+      athleteIds: union(session.athleteIds ?? [], loggedAthleteIds(date)),
+      knownLogKeys: getLogKeys(date),
+    });
+  }, [logs, date, session?.saved]);
 
   const updateSession = (patch: Partial<WorkoutSession>) =>
     setState(prev => {
@@ -139,16 +168,21 @@ export default function WorkoutTracker({
       ? unsavedDraft.exerciseIds.map(findExercise).filter((ex): ex is Exercise => !!ex)
       : saved;
 
+    const athleteIds = pickedAthleteIds ?? unsavedDraft?.athleteIds ?? getDefaultAthleteIds(startDate);
+
     const handleStart = () => {
       const next: WorkoutSession = {
         ...(unsavedDraft ?? {
           step: saved.length > 0 ? 'log' : 'pick',
           exerciseIds: saved.map(ex => ex.id),
           inputs: {},
-          saved: saved.length > 0,
+          knownLogKeys: getLogKeys(startDate),
+          saved: saved.length > 0 && pickedAthleteIds === null,
         }),
+        athleteIds,
         touchedOn: toLocalDateString(new Date()),
       };
+      setPickedAthleteIds(null);
       setState(prev => ({ activeDate: startDate, sessions: { ...prev.sessions, [startDate]: next } }));
     };
 
@@ -158,8 +192,16 @@ export default function WorkoutTracker({
         <DatePicker
           value={startDate}
           workoutDates={new Set(logs.map(log => log.date))}
-          onChange={setStartDate}
+          onChange={next => {
+            setStartDate(next);
+            setPickedAthleteIds(null);
+          }}
         />
+
+        <div className="space-y-2">
+          <h2 className="text-sm font-bold text-gray-300">Кто тренируется?</h2>
+          <AthletePicker athletes={allAthletes} selectedIds={athleteIds} onChange={setPickedAthleteIds} />
+        </div>
 
         {shown.length > 0 && (
           <div className="bg-black/30 border border-border-dark rounded-lg p-3 text-sm">
@@ -172,15 +214,19 @@ export default function WorkoutTracker({
 
         <button
           type="button"
+          disabled={athleteIds.length === 0}
           onClick={handleStart}
           className="w-full inline-flex items-center justify-center gap-2 bg-accent-lime hover:bg-lime-400 disabled:opacity-40 text-black font-black text-base rounded-xl px-6 py-4 cursor-pointer transition-colors"
         >
           <Play className="h-5 w-5 fill-black" />
-          {unsavedDraft ? 'Продолжить тренировку' : saved.length > 0 ? 'Открыть тренировку' : 'Начать тренировку'}
+          {athleteIds.length === 0 ? 'Отметьте, кто тренируется' : unsavedDraft ? 'Продолжить тренировку' : saved.length > 0 ? 'Открыть тренировку' : 'Начать тренировку'}
         </button>
       </div>
     );
   }
+
+  const athleteIds = session.athleteIds ?? getDefaultAthleteIds(date);
+  const athletes = allAthletes.filter(a => athleteIds.includes(a.id));
 
   const isClosedFor = (athleteId: string, exerciseId: string) =>
     closed.some(c => c.athleteId === athleteId && c.exerciseId === exerciseId);
@@ -252,9 +298,18 @@ export default function WorkoutTracker({
     setValues(ex, athleteId, { weight, reps, sets, [field]: clean });
   };
 
+  // In a saved workout an athlete may have skipped an exercise the others did.
+  // Such a pair stays empty until someone fills it in.
+  const isSkipped = (ex: Exercise, athleteId: string) => {
+    if (session.inputs[inputKey(ex.id, athleteId)] || findSavedLog(ex.id, athleteId)) return false;
+    const known = (session.knownLogKeys ?? []).map(key => key.split('|'));
+    return known.some(([, a]) => a === athleteId) && known.some(([, , e]) => e === ex.id);
+  };
+
   const logsToSave: LogEntry[] = sessionExercises.flatMap(ex =>
     athletes.flatMap(athlete => {
       const existing = findSavedLog(ex.id, athlete.id);
+      if (isSkipped(ex, athlete.id)) return [];
       // A closed exercise is skipped unless it already has a result for this workout
       if (isClosedFor(athlete.id, ex.id) && !existing && !session.inputs[inputKey(ex.id, athlete.id)]) return [];
       const { weight, reps, sets } = getValues(ex, athlete.id);
@@ -273,7 +328,7 @@ export default function WorkoutTracker({
 
   const handleSave = () => {
     const newExercises = sessionExercises.filter(ex => !exercises.some(own => own.id === ex.id));
-    onSaveWorkout(date, logsToSave, newExercises);
+    onSaveWorkout(date, logsToSave, newExercises, session.knownLogKeys ?? []);
     updateSession({ saved: true, inputs: {} });
   };
 
@@ -314,6 +369,12 @@ export default function WorkoutTracker({
         </button>
       </div>
 
+      <AthletePicker
+        athletes={allAthletes}
+        selectedIds={athleteIds}
+        onChange={ids => updateSession({ athleteIds: ids, saved: false })}
+      />
+
       {sessionExercises.map((ex, idx) => {
         const item = findCatalogItem(ex);
         return (
@@ -334,17 +395,36 @@ export default function WorkoutTracker({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-border-dark">
+            <div className={`grid grid-cols-1 divide-y md:divide-y-0 md:divide-x divide-border-dark ${
+              athletes.length === 3 ? 'md:grid-cols-3' : athletes.length === 2 ? 'md:grid-cols-2' : ''
+            }`}>
               {athletes.map(athlete => {
                 const values = getValues(ex, athlete.id);
                 const isClosed = isClosedFor(athlete.id, ex.id);
                 const prevLog = findPreviousResult(logs, athlete.id, ex.id, date);
 
+                if (isSkipped(ex, athlete.id)) {
+                  return (
+                    <div key={athlete.id} className="p-3 sm:p-4 flex items-center gap-2">
+                      <span className={`w-2.5 h-2.5 rounded-full ${getAthleteStyle(athlete.id).solid}`}></span>
+                      <span className="font-extrabold text-base text-gray-500">{athlete.name}</span>
+                      <span className="text-sm text-gray-500">не делал</span>
+                      <button
+                        type="button"
+                        onClick={() => setValues(ex, athlete.id, getStartingValues(ex, athlete.id))}
+                        className="ml-auto min-h-11 px-2 text-sm font-bold text-accent-lime cursor-pointer"
+                      >
+                        Добавить
+                      </button>
+                    </div>
+                  );
+                }
+
                 return (
                   <div key={athlete.id} className="p-3 sm:p-4 space-y-3">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <span className={`w-2.5 h-2.5 rounded-full ${athlete.id === 'petya' ? 'bg-[#C1FF72]' : 'bg-[#38bdf8]'}`}></span>
+                        <span className={`w-2.5 h-2.5 rounded-full ${getAthleteStyle(athlete.id).solid}`}></span>
                         <span className={`font-extrabold text-base ${isClosed ? 'text-gray-500' : 'text-white'}`}>{athlete.name}</span>
                         {isClosed && <span className="text-xs text-gray-500">упражнение закрыто</span>}
                       </div>

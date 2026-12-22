@@ -7,8 +7,9 @@ import { Athlete, Exercise, Workout, LogEntry, ClosedExercise } from '../types';
 
 // Seed initial data
 export const SEED_ATHLETES: Athlete[] = [
-  { id: 'petya', name: 'Петя' },
-  { id: 'roma', name: 'Рома' },
+  { id: 'petya', name: 'Петя', sessionPrice: 1750 },
+  { id: 'roma', name: 'Рома', sessionPrice: 1750 },
+  { id: 'pasha', name: 'Паша', sessionPrice: 3000 },
 ];
 
 export const SEED_EXERCISES: Exercise[] = [
@@ -64,7 +65,6 @@ export const SEED_CLOSED: ClosedExercise[] = [
 ];
 
 const STORAGE_KEYS = {
-  ATHLETES: 'gym_tracker_athletes_v2',
   EXERCISES: 'gym_tracker_exercises_v2',
   WORKOUTS: 'gym_tracker_workouts_v2',
   LOGS: 'gym_tracker_logs_v2',
@@ -87,7 +87,7 @@ export function loadInitialData() {
   };
 
   return {
-    athletes: getOrSet<Athlete[]>(STORAGE_KEYS.ATHLETES, SEED_ATHLETES),
+    athletes: SEED_ATHLETES,
     exercises: getOrSet<Exercise[]>(STORAGE_KEYS.EXERCISES, SEED_EXERCISES),
     workouts: getOrSet<Workout[]>(STORAGE_KEYS.WORKOUTS, SEED_WORKOUTS),
     logs: getOrSet<LogEntry[]>(STORAGE_KEYS.LOGS, SEED_LOGS),
@@ -97,14 +97,12 @@ export function loadInitialData() {
 }
 
 export function saveAllData(data: {
-  athletes: Athlete[];
   exercises: Exercise[];
   workouts: Workout[];
   logs: LogEntry[];
   closed: ClosedExercise[];
   paidWorkouts?: string[];
 }) {
-  localStorage.setItem(STORAGE_KEYS.ATHLETES, JSON.stringify(data.athletes));
   localStorage.setItem(STORAGE_KEYS.EXERCISES, JSON.stringify(data.exercises));
   localStorage.setItem(STORAGE_KEYS.WORKOUTS, JSON.stringify(data.workouts));
   localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(data.logs));

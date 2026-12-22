@@ -13,7 +13,21 @@ import {
   SEED_LOGS,
   SEED_CLOSED
 } from './services/dbService';
-import { Athlete, Exercise, Workout, LogEntry, ClosedExercise } from './types';
+import { Exercise, LogEntry } from './types';
+import APPS_SCRIPT_CODE_TEMPLATE from '../apps-script/Code.gs?raw';
+import {
+  AppData,
+  Change,
+  addPending,
+  applyChange,
+  createChange,
+  diffLogs,
+  getPending,
+  logKey,
+  markSent,
+  removePending,
+  withLocalChanges,
+} from './services/syncQueue';
 import { toLocalDateString } from './services/sessionStore';
 import WorkoutTracker from './components/WorkoutTracker';
 import StatsViewer from './components/StatsViewer';
@@ -40,186 +54,13 @@ import {
   setAppsScriptUrl,
   setupSpreadsheetAndSeed,
   loadDataFromSpreadsheet,
+  getScriptVersion,
+  getSessionPrice,
+  sendChange,
 } from './services/googleSheetsService';
 
-const APPS_SCRIPT_CODE_TEMPLATE = `// Вставьте этот код в ваш Google Apps Script (Расширения -> Apps Script)
-// Ссылка на таблицу: https://docs.google.com/spreadsheets/d/1XbAN6Chyb5cAEbehf5pNcGmg4Fd_UG1vBGgTG5Xmha8/edit
-const SPREADSHEET_ID = "1XbAN6Chyb5cAEbehf5pNcGmg4Fd_UG1vBGgTG5Xmha8";
-
-function doGet(e) {
-  return handleLoad(e);
-}
-
-function doPost(e) {
-  try {
-    const postData = JSON.parse(e.postData.contents);
-    const action = postData.action;
-    
-    if (action === "load") {
-      return handleLoad(postData);
-    }
-    
-    const ss = getSS(postData);
-    ensureSheetsExist(ss);
-
-    if (action === "setupAndSeed") {
-      writeToSheet(ss.getSheetByName("Logs"), [
-        ['id', 'date', 'workoutId', 'exerciseId', 'athleteId', 'weight', 'reps', 'sets'],
-        ...postData.logs.map(log => [log.id, log.date, log.workoutId, log.exerciseId, log.athleteId, log.weight, log.reps, log.sets])
-      ]);
-      writeToSheet(ss.getSheetByName("Exercises"), [
-        ['id', 'name', 'defaultWeight', 'defaultReps', 'defaultSets', 'unit'],
-        ...postData.exercises.map(ex => [ex.id, ex.name, ex.defaultWeight, ex.defaultReps, ex.defaultSets, ex.unit])
-      ]);
-      writeToSheet(ss.getSheetByName("Workouts"), [
-        ['id', 'name', 'exerciseIds'],
-        ...postData.workouts.map(w => [w.id, w.name, w.exerciseIds.join(',')])
-      ]);
-      writeToSheet(ss.getSheetByName("Closed"), [
-        ['athleteId', 'exerciseId', 'closedAt'],
-        ...postData.closed.map(c => [c.athleteId, c.exerciseId, c.closedAt])
-      ]);
-      if (postData.payRows) {
-        writeToSheet(ss.getSheetByName("Pay"), [
-          ['sessionKey', 'date', 'athleteId', 'status', 'amount'],
-          ...postData.payRows.map(r => [r.sessionKey, r.date, r.athleteId, r.status, r.amount])
-        ]);
-      }
-    } else if (action === "appendLogEntries") {
-      const sheet = ss.getSheetByName("Logs");
-      postData.logs.forEach(log => {
-        sheet.appendRow([log.id, log.date, log.workoutId, log.exerciseId, log.athleteId, log.weight, log.reps, log.sets]);
-      });
-    } else if (action === "overwriteLogs") {
-      writeToSheet(ss.getSheetByName("Logs"), [
-        ['id', 'date', 'workoutId', 'exerciseId', 'athleteId', 'weight', 'reps', 'sets'],
-        ...postData.logs.map(log => [log.id, log.date, log.workoutId, log.exerciseId, log.athleteId, log.weight, log.reps, log.sets])
-      ]);
-    } else if (action === "overwriteExercises") {
-      writeToSheet(ss.getSheetByName("Exercises"), [
-        ['id', 'name', 'defaultWeight', 'defaultReps', 'defaultSets', 'unit'],
-        ...postData.exercises.map(ex => [ex.id, ex.name, ex.defaultWeight, ex.defaultReps, ex.defaultSets, ex.unit])
-      ]);
-    } else if (action === "overwriteWorkouts") {
-      writeToSheet(ss.getSheetByName("Workouts"), [
-        ['id', 'name', 'exerciseIds'],
-        ...postData.workouts.map(w => [w.id, w.name, w.exerciseIds.join(',')])
-      ]);
-    } else if (action === "overwriteClosed") {
-      writeToSheet(ss.getSheetByName("Closed"), [
-        ['athleteId', 'exerciseId', 'closedAt'],
-        ...postData.closed.map(c => [c.athleteId, c.exerciseId, c.closedAt])
-      ]);
-    } else if (action === "overwritePay") {
-      if (postData.payRows) {
-        writeToSheet(ss.getSheetByName("Pay"), [
-          ['sessionKey', 'date', 'athleteId', 'status', 'amount'],
-          ...postData.payRows.map(r => [r.sessionKey, r.date, r.athleteId, r.status, r.amount])
-        ]);
-      }
-    }
-
-    return createJSONResponse({ success: true });
-  } catch (err) {
-    return createJSONResponse({ error: err.toString() });
-  }
-}
-
-function handleLoad(params) {
-  try {
-    const ss = getSS(params);
-    ensureSheetsExist(ss);
-
-    const result = {
-      logs: parseSheet(ss.getSheetByName("Logs"), ["id", "date", "workoutId", "exerciseId", "athleteId", "weight", "reps", "sets"]),
-      exercises: parseSheet(ss.getSheetByName("Exercises"), ["id", "name", "defaultWeight", "defaultReps", "defaultSets", "unit"]),
-      workouts: parseSheet(ss.getSheetByName("Workouts"), ["id", "name", "exerciseIds"]),
-      closed: parseSheet(ss.getSheetByName("Closed"), ["athleteId", "exerciseId", "closedAt"]),
-      pay: parseSheet(ss.getSheetByName("Pay"), ["sessionKey", "date", "athleteId", "status", "amount"])
-    };
-
-    return createJSONResponse(result);
-  } catch (err) {
-    return createJSONResponse({ error: err.toString() });
-  }
-}
-
-function getSS(params) {
-  let ss = null;
-  try {
-    ss = SpreadsheetApp.getActiveSpreadsheet();
-  } catch (e) {}
-  
-  if (!ss) {
-    let id = SPREADSHEET_ID;
-    if (params && params.spreadsheetId) {
-      id = params.spreadsheetId;
-    }
-    ss = SpreadsheetApp.openById(id);
-  }
-  return ss;
-}
-
-function ensureSheetsExist(ss) {
-  const sheetNames = ["Logs", "Exercises", "Workouts", "Closed", "Pay"];
-  sheetNames.forEach(name => {
-    if (!ss.getSheetByName(name)) {
-      ss.insertSheet(name);
-    }
-  });
-}
-
-function parseSheet(sheet, keys) {
-  try {
-    const values = sheet.getDataRange().getValues();
-    if (values.length <= 1) return [];
-    const rows = [];
-    for (let i = 1; i < values.length; i++) {
-      const row = values[i];
-      if (!row || row.every(cell => cell === "")) continue;
-      const item = {};
-      keys.forEach((key, idx) => {
-        let val = row[idx];
-        if (key === "exerciseIds" && val) {
-          val = String(val).split(",").filter(Boolean);
-        } else if (["weight", "defaultWeight", "amount"].includes(key)) {
-          val = parseFloat(val) || 0;
-        } else if (["reps", "sets", "defaultReps", "defaultSets"].includes(key)) {
-          val = parseInt(val) || 0;
-        } else if (val === undefined) {
-          val = "";
-        }
-        item[key] = val;
-      });
-      rows.push(item);
-    }
-    return rows;
-  } catch (e) {
-    return [];
-  }
-}
-
-function writeToSheet(sheet, rows) {
-  sheet.clearContents();
-  if (rows.length > 0) {
-    sheet.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
-  }
-}
-
-function createJSONResponse(data) {
-  return ContentService.createTextOutput(JSON.stringify(data))
-    .setMimeType(ContentService.MimeType.JSON);
-}`;
-
 export default function App() {
-  const [data, setData] = useState<{
-    athletes: Athlete[];
-    exercises: Exercise[];
-    workouts: Workout[];
-    logs: LogEntry[];
-    closed: ClosedExercise[];
-    paidWorkouts: string[];
-  } | null>(null);
+  const [data, setData] = useState<AppData | null>(null);
 
   const [activeTab, setActiveTab] = useState<'workout' | 'stats'>('workout');
   const [connectionStatus, setConnectionStatus] = useState<'connecting' | 'success' | 'failed' | 'offline'>('connecting');
@@ -241,7 +82,7 @@ export default function App() {
       const response = await loadDataFromSpreadsheet(sheetId);
       
       // 2. If data is empty (completely uninitialized sheet), seed it automatically
-      if (response.exercises.length === 0 && response.workouts.length === 0) {
+      if (response.exercises.length === 0 && response.workouts.length === 0 && response.logs.length === 0) {
         console.log('Google Sheet is empty. Automatically initializing structure and seeding default training templates...');
         const localData = loadInitialData();
         await setupSpreadsheetAndSeed(
@@ -255,41 +96,21 @@ export default function App() {
         
         // Reload after seeding
         const seededResponse = await loadDataFromSpreadsheet(sheetId);
-        const mergedPaid = Array.from(new Set([
-          ...(localData.paidWorkouts || []),
-          ...(seededResponse.paidWorkouts || [])
-        ]));
-        
         const initialFullData = {
           athletes: SEED_ATHLETES,
           exercises: seededResponse.exercises.length > 0 ? seededResponse.exercises : SEED_EXERCISES,
           workouts: seededResponse.workouts.length > 0 ? seededResponse.workouts : SEED_WORKOUTS,
           logs: seededResponse.logs.length > 0 ? seededResponse.logs : SEED_LOGS,
           closed: seededResponse.closed.length > 0 ? seededResponse.closed : SEED_CLOSED,
-          paidWorkouts: mergedPaid,
+          paidWorkouts: seededResponse.paidWorkouts,
         };
-        setData(initialFullData);
-        saveAllData(initialFullData);
+        setData(withLocalChanges(initialFullData));
       } else {
         // Successful load
-        const localData = loadInitialData();
-        const mergedPaid = Array.from(new Set([
-          ...(localData.paidWorkouts || []),
-          ...(response.paidWorkouts || [])
-        ]));
-
-        const fullData = {
-          athletes: SEED_ATHLETES,
-          exercises: response.exercises,
-          workouts: response.workouts,
-          logs: response.logs,
-          closed: response.closed,
-          paidWorkouts: mergedPaid,
-        };
-        setData(fullData);
-        saveAllData(fullData);
+        setData(withLocalChanges({ athletes: SEED_ATHLETES, ...response }));
       }
       setConnectionStatus('success');
+      flushPending();
     } catch (err: any) {
       console.error('Initialization Google Sheets load error:', err);
       setConnectionError(err.message || 'Ошибка подключения к Google Sheets.');
@@ -307,37 +128,68 @@ export default function App() {
     setConnectionStatus('offline');
   };
 
+  // Keep a copy on the device for working without a connection
+  useEffect(() => {
+    if (data) saveAllData(data);
+  }, [data]);
+
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'failed'>('idle');
-  const syncQueue = useRef<Promise<void>>(Promise.resolve());
-  const latestSync = useRef(0);
+  const isFlushing = useRef(false);
 
-  // Writes the whole state to Google Sheets in the background. Each write replaces every sheet,
-  // so they run one after another: an older write finishing last would undo a newer one.
-  const syncToSheets = (updatedState: NonNullable<typeof data>) => {
-    if (connectionStatus === 'offline') return; // Bypass sync if we are in offline mode
-    const sheetId = getActiveSpreadsheetId();
-    if (!sheetId || !getAppsScriptUrl()) return;
-
-    const syncId = ++latestSync.current;
+  // Sends waiting changes one by one. A change leaves the device's queue only after the sheet accepts it.
+  const flushPending = async () => {
+    if (isFlushing.current || getPending().length === 0) return;
+    isFlushing.current = true;
     setSyncStatus('syncing');
-    syncQueue.current = syncQueue.current.then(async () => {
-      if (syncId !== latestSync.current) return; // A newer state is already queued
-      try {
-        await setupSpreadsheetAndSeed(
-          sheetId,
-          updatedState.exercises,
-          updatedState.workouts,
-          updatedState.logs,
-          updatedState.closed,
-          updatedState.paidWorkouts || []
-        );
-        if (syncId === latestSync.current) setSyncStatus('idle');
-      } catch (err) {
-        console.warn('Background Google Sheets sync failed:', err);
-        if (syncId === latestSync.current) setSyncStatus('failed');
+    try {
+      for (let next = getPending()[0]; next; next = getPending()[0]) {
+        await sendChange(next);
+        markSent(next);
+        removePending(next.id);
       }
-    });
+      setSyncStatus('idle');
+    } catch (err) {
+      console.warn('Google Sheets sync failed:', err);
+      setSyncStatus('failed');
+    } finally {
+      isFlushing.current = false;
+    }
   };
+
+  // Picks up what was entered on other phones, without interrupting the screen
+  const refreshQuietly = async () => {
+    try {
+      const response = await loadDataFromSpreadsheet(getActiveSpreadsheetId());
+      if (response.exercises.length === 0) return;
+      setData(withLocalChanges({ athletes: SEED_ATHLETES, ...response }));
+      setConnectionStatus('success');
+    } catch (err) {
+      console.warn('Quiet refresh failed:', err);
+    }
+  };
+
+  const isLoaded = connectionStatus === 'success' || connectionStatus === 'offline';
+  useEffect(() => {
+    if (!isLoaded) return;
+    const handleReturn = async () => {
+      if (document.visibilityState !== 'visible') return;
+      await flushPending();
+      await refreshQuietly();
+    };
+    document.addEventListener('visibilitychange', handleReturn);
+    window.addEventListener('online', handleReturn);
+    return () => {
+      document.removeEventListener('visibilitychange', handleReturn);
+      window.removeEventListener('online', handleReturn);
+    };
+  }, [isLoaded]);
+
+  const [scriptVersion, setScriptVersion] = useState<number | null>(null);
+  useEffect(() => {
+    if (!showSettingsModal) return;
+    setScriptVersion(null);
+    getScriptVersion().then(setScriptVersion, () => {});
+  }, [showSettingsModal]);
 
   // Copy code utility
   const handleCopyScriptCode = () => {
@@ -373,7 +225,7 @@ export default function App() {
               <span>Синхронизация с базой данных...</span>
             </div>
             <p className="text-xs text-gray-500 max-w-sm">
-              Подключаемся к Google Таблице и загружаем актуальные результаты тренировок Ромы и Пети.
+              Подключаемся к Google Таблице и загружаем актуальные результаты тренировок.
             </p>
           </div>
         </div>
@@ -559,53 +411,63 @@ export default function App() {
     );
   }
 
-  const updateData = (change: (prev: NonNullable<typeof data>) => NonNullable<typeof data>) => {
-    if (!data) return;
-    const updated = change(data);
-    setData(updated);
-    saveAllData(updated);
-    syncToSheets(updated);
+  const commit = (change: Change) => {
+    addPending(change);
+    setData(prev => prev && applyChange(prev, change));
+    flushPending();
   };
 
-  // Rows this app can show; anything else on the same date in the sheet is left alone
-  const isShownLog = (log: LogEntry, date: string) =>
-    log.date === date &&
-    !!data?.exercises.some(ex => ex.id === log.exerciseId) &&
-    !!data?.athletes.some(a => a.id === log.athleteId);
+  const toPaySession = (date: string, athleteId: string, paid?: boolean) => ({
+    sessionKey: `${date}_${athleteId}`,
+    date,
+    athleteId,
+    amount: getSessionPrice(athleteId),
+    ...(paid === undefined ? {} : { paid }),
+  });
 
-  // A workout is everything logged on one date, so saving replaces that date's rows
-  const handleSaveWorkout = (date: string, newLogs: LogEntry[], newExercises: Exercise[]) => {
-    updateData(prev => ({
-      ...prev,
-      exercises: [...prev.exercises, ...newExercises],
-      logs: [...prev.logs.filter(log => !isShownLog(log, date)), ...newLogs],
-    }));
+  // Rows this app can show; anything else on the same date in the sheet is left alone
+  const getShownLogs = (date: string) =>
+    (data?.logs ?? []).filter(
+      log =>
+        log.date === date &&
+        data?.exercises.some(ex => ex.id === log.exerciseId) &&
+        data?.athletes.some(a => a.id === log.athleteId)
+    );
+
+  // A workout is everything logged on one date
+  const handleSaveWorkout = (date: string, newLogs: LogEntry[], addExercises: Exercise[], knownLogKeys: string[]) => {
+    const logChanges = diffLogs(getShownLogs(date), newLogs, knownLogKeys);
+    const athleteIds = [...new Set(logChanges.saveLogs.map(log => log.athleteId))];
+    commit(createChange({ ...logChanges, addExercises, sessions: athleteIds.map(id => toPaySession(date, id)) }));
   };
 
   const handleDeleteWorkout = (date: string) => {
-    updateData(prev => ({ ...prev, logs: prev.logs.filter(log => !isShownLog(log, date)) }));
+    const shown = getShownLogs(date);
+    commit(createChange(diffLogs(shown, [], shown.map(logKey))));
   };
 
   const handleAddExercise = (exercise: Exercise) => {
-    updateData(prev => ({ ...prev, exercises: [...prev.exercises, exercise] }));
+    commit(createChange({ addExercises: [exercise] }));
   };
 
   // Toggle closed status for an athlete's exercise
   const handleToggleCloseExercise = (athleteId: string, exerciseId: string) => {
-    updateData(prev => {
-      const others = prev.closed.filter(c => !(c.athleteId === athleteId && c.exerciseId === exerciseId));
-      const wasClosed = others.length !== prev.closed.length;
-      return {
-        ...prev,
-        closed: wasClosed
-          ? others
-          : [...others, { athleteId, exerciseId, closedAt: toLocalDateString(new Date()) }],
-      };
-    });
+    const isClosed = data?.closed.some(c => c.athleteId === athleteId && c.exerciseId === exerciseId);
+    commit(createChange({ closed: [{ athleteId, exerciseId, closedAt: isClosed ? null : toLocalDateString(new Date()) }] }));
   };
 
-  const handleUpdatePaidWorkouts = (paidWorkouts: string[]) => {
-    updateData(prev => ({ ...prev, paidWorkouts }));
+  const handleUpdatePaidWorkouts = (updated: string[]) => {
+    const current = data?.paidWorkouts ?? [];
+    const toSession = (key: string, paid: boolean) => {
+      const [date, athleteId = 'all'] = key.split('_');
+      return { ...toPaySession(date, athleteId, paid), sessionKey: key };
+    };
+    commit(createChange({
+      sessions: [
+        ...updated.filter(key => !current.includes(key)).map(key => toSession(key, true)),
+        ...current.filter(key => !updated.includes(key)).map(key => toSession(key, false)),
+      ],
+    }));
   };
 
   const totalSetsLogged = data?.logs.reduce((sum, log) => sum + log.sets, 0) || 0;
@@ -651,7 +513,7 @@ export default function App() {
             <div className="hidden lg:flex items-center gap-6 text-xs text-gray-400 border-l border-border-dark pl-6">
               <div className="flex items-center gap-1.5">
                 <Users className="h-4 w-4 text-accent-lime/80" />
-                <span>Спортсмены: <strong className="text-white font-bold font-mono">Петя, Рома</strong></span>
+                <span>Спортсмены: <strong className="text-white font-bold font-mono">{data?.athletes.map(a => a.name).join(', ')}</strong></span>
               </div>
               <div className="flex items-center gap-1.5">
                 <Calendar className="h-4 w-4 text-[#818cf8]" />
@@ -711,13 +573,13 @@ export default function App() {
           <div role="alert" className="mb-5 flex flex-col sm:flex-row sm:items-center gap-3 bg-red-950/40 border border-red-500/40 rounded-xl p-4 text-sm text-red-200">
             <AlertTriangle className="h-5 w-5 text-red-400 shrink-0" />
             <p className="flex-1">
-              Не удалось записать в Google Таблицу. Данные сохранены только на этом устройстве, не обновляйте страницу до повторной отправки.
+              Не получилось записать в Google Таблицу. Данные сохранены на этом устройстве и отправятся, когда появится связь.
             </p>
             <button
-              onClick={() => syncToSheets(data)}
+              onClick={flushPending}
               className="shrink-0 bg-red-500 hover:bg-red-400 text-white font-bold rounded-lg px-4 py-2.5 cursor-pointer"
             >
-              Повторить
+              Отправить сейчас
             </button>
           </div>
         )}
@@ -804,6 +666,23 @@ export default function App() {
               </div>
             </div>
 
+            <div className="bg-black/40 border border-border-dark rounded-xl p-3.5 space-y-3">
+              <p className="text-sm text-gray-300">
+                {scriptVersion === null
+                  ? 'Проверяем скрипт таблицы…'
+                  : scriptVersion >= 2
+                    ? '✓ Скрипт таблицы обновлён: записи с разных телефонов не затирают друг друга.'
+                    : 'Скрипт таблицы старый. Замените его код на новый и разверните новую версию.'}
+              </p>
+              <button
+                onClick={handleCopyScriptCode}
+                className="w-full h-11 inline-flex items-center justify-center gap-2 bg-input-dark border border-border-dark text-gray-200 font-bold text-sm rounded-lg cursor-pointer"
+              >
+                {copiedScript ? <Check className="h-4 w-4 text-accent-lime" /> : <Copy className="h-4 w-4" />}
+                {copiedScript ? 'Скопировано' : 'Скопировать новый код'}
+              </button>
+            </div>
+
             <div className="flex gap-2 pt-3">
               <button
                 onClick={handleSaveSettings}
@@ -825,7 +704,7 @@ export default function App() {
       {/* Humble Footer */}
       <footer className="bg-black/40 border-t border-border-dark py-6 mt-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-xs text-gray-500 font-mono space-y-1">
-          <div>КАЧАЛКА Coach Pro MVP — Прогресс-Логгер для Пети и Ромы. Синхронизировано в реальном времени.</div>
+          <div>КАЧАЛКА Coach Pro MVP — дневник тренировок</div>
           <div>
             <a href="https://repdb.co" target="_blank" rel="noreferrer" className="hover:text-gray-300 underline">Exercise data by RepDB (repdb.co)</a>
           </div>

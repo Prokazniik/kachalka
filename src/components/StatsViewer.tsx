@@ -5,6 +5,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { Athlete, Exercise, LogEntry } from '../types';
+import { getAthleteStyle } from '../services/athleteStyles';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   TrendingUp, 
@@ -44,7 +45,8 @@ interface StatsViewerProps {
   onUpdatePaidWorkouts?: (updatedPaid: string[]) => void;
 }
 
-const WORKOUT_COST = 1750; // 1750 rubles per person per training session (3500 rubles for two people)
+const formatTonnage = (kg: number) => (kg >= 1000 ? `${(kg / 1000).toFixed(1)} т` : `${kg} кг`);
+const formatRubles = (amount: number) => `${amount.toLocaleString('ru-RU')} ₽`;
 
 export default function StatsViewer({ 
   athletes, 
@@ -53,7 +55,7 @@ export default function StatsViewer({
   paidWorkouts = [],
   onUpdatePaidWorkouts 
 }: StatsViewerProps) {
-  const [selectedAthleteId, setSelectedAthleteId] = useState<'all' | 'petya' | 'roma'>('all');
+  const [selectedAthleteId, setSelectedAthleteId] = useState<string>('all');
   const [selectedDayModal, setSelectedDayModal] = useState<{
     dateStr: string;
     dateObj: Date;
@@ -64,6 +66,10 @@ export default function StatsViewer({
       isPaid: boolean;
     }>;
   } | null>(null);
+
+  const getPrice = (athleteId: string) => athletes.find(a => a.id === athleteId)?.sessionPrice ?? 0;
+  const selectedAthlete = athletes.find(a => a.id === selectedAthleteId);
+  const selectedStyle = getAthleteStyle(selectedAthleteId);
 
   // Group logs by date and athleteId to find all unique training sessions
   const workoutSessionsData = useMemo(() => {
@@ -83,7 +89,7 @@ export default function StatsViewer({
       const existing = sessionsMap[dateStr].find(s => s.athleteId === athleteId);
       if (!existing) {
         const athleteObj = athletes.find(a => a.id === athleteId);
-        const athleteName = athleteObj ? athleteObj.name : (athleteId === 'petya' ? 'Петя' : athleteId === 'roma' ? 'Рома' : athleteId);
+        const athleteName = athleteObj ? athleteObj.name : athleteId;
         const isPaid = paidWorkouts.includes(sessionKey) || paidWorkouts.includes(dateStr);
         
         sessionsMap[dateStr].push({
@@ -103,8 +109,8 @@ export default function StatsViewer({
 
     const unpaidSessions = allSessions.filter(s => !s.isPaid);
     const paidSessions = allSessions.filter(s => s.isPaid);
-    const totalDebt = unpaidSessions.length * WORKOUT_COST;
-    const totalPaidAmount = paidSessions.length * WORKOUT_COST;
+    const totalDebt = unpaidSessions.reduce((sum, s) => sum + getPrice(s.athleteId), 0);
+    const totalPaidAmount = paidSessions.reduce((sum, s) => sum + getPrice(s.athleteId), 0);
 
     return {
       sessionsMap,
@@ -301,12 +307,7 @@ export default function StatsViewer({
     };
   };
 
-  const petyaKPIs = useMemo(() => getAthleteKPIs('petya'), [logs, exercises]);
-  const romaKPIs = useMemo(() => getAthleteKPIs('roma'), [logs, exercises]);
-
-  // Current single athlete selected KPIs
-  const isPetya = selectedAthleteId === 'petya';
-  const currentAthleteKPIs = isPetya ? petyaKPIs : romaKPIs;
+  const currentAthleteKPIs = getAthleteKPIs(selectedAthleteId);
 
   // Single athlete strength records ledger
   const personalRecords = useMemo(() => {
@@ -365,37 +366,27 @@ export default function StatsViewer({
         <div className="flex bg-input-dark border border-border-dark p-1 rounded-xl w-full md:w-auto self-stretch md:self-auto">
           <button
             onClick={() => setSelectedAthleteId('all')}
-            className={`flex-1 md:flex-none flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-black uppercase tracking-wider rounded-lg transition-all cursor-pointer ${
+            className={`flex-1 md:flex-none flex items-center justify-center gap-1.5 px-2 sm:px-4 min-h-11 text-sm font-bold rounded-lg transition-all cursor-pointer ${
               selectedAthleteId === 'all'
-                ? 'bg-accent-lime text-black font-black'
+                ? 'bg-accent-lime text-black'
                 : 'text-gray-400 hover:text-white'
             }`}
           >
-            <Users className="h-3.5 w-3.5 flex-shrink-0" />
-            <span>Все спортсмены</span>
+            <span>Все</span>
           </button>
-          <button
-            onClick={() => setSelectedAthleteId('petya')}
-            className={`flex-1 md:flex-none flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-black uppercase tracking-wider rounded-lg transition-all cursor-pointer ${
-              selectedAthleteId === 'petya'
-                ? 'bg-indigo-500 text-white font-black'
-                : 'text-gray-400 hover:text-white'
-            }`}
-          >
-            <User className="h-3.5 w-3.5 flex-shrink-0" />
-            <span>Петя</span>
-          </button>
-          <button
-            onClick={() => setSelectedAthleteId('roma')}
-            className={`flex-1 md:flex-none flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-black uppercase tracking-wider rounded-lg transition-all cursor-pointer ${
-              selectedAthleteId === 'roma'
-                ? 'bg-orange-500 text-white font-black'
-                : 'text-gray-400 hover:text-white'
-            }`}
-          >
-            <User className="h-3.5 w-3.5 flex-shrink-0" />
-            <span>Рома</span>
-          </button>
+          {athletes.map(athlete => (
+            <button
+              key={athlete.id}
+              onClick={() => setSelectedAthleteId(athlete.id)}
+              className={`flex-1 md:flex-none flex items-center justify-center gap-1.5 px-2 sm:px-4 min-h-11 text-sm font-bold rounded-lg transition-all cursor-pointer ${
+                selectedAthleteId === athlete.id
+                  ? `${getAthleteStyle(athlete.id).solid} text-white`
+                  : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              {athlete.name}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -446,14 +437,16 @@ export default function StatsViewer({
                 </div>
                 <div>
                   <div className="text-[10px] text-gray-400 font-extrabold uppercase tracking-widest">
-                    Сумма долга за тренировки ({selectedAthleteId === 'all' ? 'Все' : selectedAthleteId === 'petya' ? 'Петя' : 'Рома'})
+                    Сумма долга за тренировки ({selectedAthlete?.name ?? 'Все'})
                   </div>
-                  <div className="flex items-baseline gap-2">
-                    <span className={`text-xl sm:text-2xl font-black font-mono leading-tight ${workoutSessionsData.totalDebt > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                  <div className="flex flex-col">
+                    <span className={`whitespace-nowrap text-xl sm:text-2xl font-black font-mono leading-tight ${workoutSessionsData.totalDebt > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
                       {workoutSessionsData.totalDebt.toLocaleString('ru-RU')} ₽
                     </span>
                     <span className="text-[11px] text-gray-400 font-bold">
-                      (1 750 ₽ / чел. • 3 500 ₽ на двоих)
+                      {selectedAthlete
+                        ? `${formatRubles(selectedAthlete.sessionPrice)} за тренировку`
+                        : athletes.map(a => `${a.name} ${formatRubles(a.sessionPrice)}`).join(' · ')}
                     </span>
                   </div>
                 </div>
@@ -596,100 +589,36 @@ export default function StatsViewer({
           {/* 3. Stats & Info Blocks Grid */}
           {selectedAthleteId === 'all' ? (
             /* SIDE-BY-SIDE COMPARE VIEW */
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Petya card */}
-              <div className="bg-[#0b0f13]/60 p-5 rounded-xl border border-indigo-500/20 shadow-md space-y-4 shadow-[0_0_15px_-3px_rgba(99,102,241,0.03)]">
-                <div className="flex items-center justify-between pb-2 border-b border-indigo-500/10">
-                  <span className="text-sm font-black text-indigo-400 uppercase tracking-widest flex items-center gap-1.5">
-                    <User className="h-4 w-4" />
-                    ПЕТЯ (ПЕТР)
-                  </span>
-                  <span className="text-[10px] bg-indigo-500/10 text-indigo-300 font-bold px-2 py-0.5 rounded border border-indigo-500/20">Спортсмен</span>
-                </div>
-                {petyaKPIs.hasLogs ? (
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <span className="block text-[10px] text-gray-500 font-bold uppercase">Общий тоннаж</span>
-                      <span className="text-lg font-black text-white font-mono">
-                        {petyaKPIs.totalTonnage >= 1000 ? `${(petyaKPIs.totalTonnage / 1000).toFixed(1)} т` : `${petyaKPIs.totalTonnage} кг`}
-                      </span>
-                      <span className="block text-[10px] text-gray-400 mt-0.5">Вес за все время</span>
-                    </div>
-                    <div>
-                      <span className="block text-[10px] text-gray-500 font-bold uppercase">Тяжелый вес</span>
-                      <span className="text-lg font-black text-indigo-300 font-mono">
-                        {petyaKPIs.maxWeight} <span className="text-xs text-gray-400">кг</span>
-                      </span>
-                      <span className="block text-[10px] text-gray-400 mt-0.5">Рекорд в жиме/приседе</span>
-                    </div>
-                    <div>
-                      <span className="block text-[10px] text-gray-500 font-bold uppercase">Активные сессии</span>
-                      <span className="text-lg font-black text-white font-mono">
-                        {petyaKPIs.totalSessions} <span className="text-xs text-gray-400">дней</span>
-                      </span>
-                      <span className="block text-[10px] text-gray-400 mt-0.5">Тренировочные дни</span>
-                    </div>
-                    <div>
-                      <span className="block text-[10px] text-gray-500 font-bold uppercase">Всего подходов</span>
-                      <span className="text-lg font-black text-white font-mono">
-                        {petyaKPIs.totalSets} <span className="text-xs text-gray-400">раз</span>
-                      </span>
-                      <span className="block text-[10px] text-gray-400 mt-0.5">Сумма всех сетов</span>
-                    </div>
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              {athletes.map(athlete => {
+                const kpis = getAthleteKPIs(athlete.id);
+                const style = getAthleteStyle(athlete.id);
+                return (
+                  <div key={athlete.id} className={`bg-[#0b0f13]/60 p-5 rounded-xl border shadow-md space-y-4 ${style.border}`}>
+                    <h3 className={`text-base font-black flex items-center gap-1.5 pb-2 border-b ${style.border} ${style.text}`}>
+                      <User className="h-4 w-4" />
+                      {athlete.name}
+                    </h3>
+                    {kpis.hasLogs ? (
+                      <div className="grid grid-cols-2 gap-4">
+                        {[
+                          ['Общий тоннаж', formatTonnage(kpis.totalTonnage)],
+                          ['Максимальный вес', `${kpis.maxWeight} кг`],
+                          ['Тренировочных дней', kpis.totalSessions],
+                          ['Всего подходов', kpis.totalSets],
+                        ].map(([label, value]) => (
+                          <div key={label}>
+                            <span className="block text-xs text-gray-400">{label}</span>
+                            <span className="text-lg font-black text-white font-mono">{value}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="py-4 text-sm text-gray-500">Пока нет тренировок</p>
+                    )}
                   </div>
-                ) : (
-                  <div className="text-center py-6 text-xs text-gray-500 italic">
-                    Петя еще не выполнял упражнения
-                  </div>
-                )}
-              </div>
-
-              {/* Roma card */}
-              <div className="bg-[#0b0f13]/60 p-5 rounded-xl border border-orange-500/20 shadow-md space-y-4 shadow-[0_0_15px_-3px_rgba(249,115,22,0.03)]">
-                <div className="flex items-center justify-between pb-2 border-b border-orange-500/10">
-                  <span className="text-sm font-black text-orange-400 uppercase tracking-widest flex items-center gap-1.5">
-                    <User className="h-4 w-4" />
-                    РОМА
-                  </span>
-                  <span className="text-[10px] bg-orange-500/10 text-orange-300 font-bold px-2 py-0.5 rounded border border-orange-500/20">Спортсмен</span>
-                </div>
-                {romaKPIs.hasLogs ? (
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <span className="block text-[10px] text-gray-500 font-bold uppercase">Общий тоннаж</span>
-                      <span className="text-lg font-black text-white font-mono">
-                        {romaKPIs.totalTonnage >= 1000 ? `${(romaKPIs.totalTonnage / 1000).toFixed(1)} т` : `${romaKPIs.totalTonnage} кг`}
-                      </span>
-                      <span className="block text-[10px] text-gray-400 mt-0.5">Вес за все время</span>
-                    </div>
-                    <div>
-                      <span className="block text-[10px] text-gray-500 font-bold uppercase">Тяжелый вес</span>
-                      <span className="text-lg font-black text-orange-300 font-mono">
-                        {romaKPIs.maxWeight} <span className="text-xs text-gray-400">кг</span>
-                      </span>
-                      <span className="block text-[10px] text-gray-400 mt-0.5">Рекорд в жиме/приседе</span>
-                    </div>
-                    <div>
-                      <span className="block text-[10px] text-gray-500 font-bold uppercase">Активные сессии</span>
-                      <span className="text-lg font-black text-white font-mono">
-                        {romaKPIs.totalSessions} <span className="text-xs text-gray-400">дней</span>
-                      </span>
-                      <span className="block text-[10px] text-gray-400 mt-0.5">Тренировочные дни</span>
-                    </div>
-                    <div>
-                      <span className="block text-[10px] text-gray-500 font-bold uppercase">Всего подходов</span>
-                      <span className="text-lg font-black text-white font-mono">
-                        {romaKPIs.totalSets} <span className="text-xs text-gray-400">раз</span>
-                      </span>
-                      <span className="block text-[10px] text-gray-400 mt-0.5">Сумма всех сетов</span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="text-center py-6 text-xs text-gray-500 italic">
-                    Рома еще не выполнял упражнения
-                  </div>
-                )}
-              </div>
+                );
+              })}
             </div>
           ) : (
             /* SINGLE ATHLETE PROFILE VIEW & RECORDS TABLE */
@@ -697,7 +626,7 @@ export default function StatsViewer({
               {/* Highlight Dashboard Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-[#0b0f13]/60 p-4 rounded-xl border border-border-dark shadow-md flex items-center gap-4">
-                  <div className={`p-3 rounded-lg ${isPetya ? 'bg-indigo-500/10 text-indigo-400' : 'bg-orange-500/10 text-orange-400'}`}>
+                  <div className={`p-3 rounded-lg ${selectedStyle.soft}`}>
                     <Zap className="h-6 w-6" />
                   </div>
                   <div>
@@ -709,7 +638,7 @@ export default function StatsViewer({
                 </div>
 
                 <div className="bg-[#0b0f13]/60 p-4 rounded-xl border border-border-dark shadow-md flex items-center gap-4">
-                  <div className={`p-3 rounded-lg ${isPetya ? 'bg-indigo-500/10 text-indigo-400' : 'bg-orange-500/10 text-orange-400'}`}>
+                  <div className={`p-3 rounded-lg ${selectedStyle.soft}`}>
                     <Calendar className="h-6 w-6" />
                   </div>
                   <div>
@@ -721,7 +650,7 @@ export default function StatsViewer({
                 </div>
 
                 <div className="bg-[#0b0f13]/60 p-4 rounded-xl border border-border-dark shadow-md flex items-center gap-4">
-                  <div className={`p-3 rounded-lg ${isPetya ? 'bg-indigo-500/10 text-indigo-400' : 'bg-orange-500/10 text-orange-400'}`}>
+                  <div className={`p-3 rounded-lg ${selectedStyle.soft}`}>
                     <Dumbbell className="h-6 w-6" />
                   </div>
                   <div>
@@ -733,7 +662,7 @@ export default function StatsViewer({
                 </div>
 
                 <div className="bg-[#0b0f13]/60 p-4 rounded-xl border border-border-dark shadow-md flex items-center gap-4">
-                  <div className={`p-3 rounded-lg ${isPetya ? 'bg-indigo-500/10 text-indigo-400' : 'bg-orange-500/10 text-orange-400'}`}>
+                  <div className={`p-3 rounded-lg ${selectedStyle.soft}`}>
                     <Award className="h-6 w-6" />
                   </div>
                   <div className="min-w-0">
@@ -749,7 +678,7 @@ export default function StatsViewer({
               <div className="bg-[#0b0f13]/40 p-5 rounded-xl border border-border-dark shadow-md space-y-4">
                 <h3 className="font-extrabold text-white text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 pb-3 border-b border-border-dark">
                   <Award className="h-5 w-5 text-accent-lime" />
-                  Личные рекорды и последние показатели ({isPetya ? 'Петя' : 'Рома'})
+                  Личные рекорды и последние показатели ({selectedAthlete?.name})
                 </h3>
                 <div className="overflow-x-auto scrollbar-thin">
                   <table className="w-full text-left border-collapse text-xs">
@@ -807,6 +736,7 @@ export default function StatsViewer({
                   <ExerciseProgressCard 
                     key={ex.id}
                     exercise={ex}
+                    athletes={athletes}
                     logs={logs}
                     selectedAthleteId={selectedAthleteId}
                   />
@@ -861,7 +791,7 @@ export default function StatsViewer({
                         Тренировка — {session.athleteName}
                       </div>
                       <div className="text-[11px] text-gray-400 font-mono">
-                        Стоимость: <strong className="text-white">1 750 ₽</strong>
+                        Стоимость: <strong className="text-white">{formatRubles(getPrice(session.athleteId))}</strong>
                       </div>
                     </div>
 
@@ -932,41 +862,32 @@ export default function StatsViewer({
 /**
  * STAIRCASE PROGRESS CARD FOR INDIVIDUAL EXERCISES
  */
-function ExerciseProgressCard({ exercise, logs, selectedAthleteId }: {
+function ExerciseProgressCard({ exercise, athletes, logs, selectedAthleteId }: {
   key?: string;
   exercise: Exercise;
+  athletes: Athlete[];
   logs: LogEntry[];
-  selectedAthleteId: 'all' | 'petya' | 'roma';
+  selectedAthleteId: string;
 }) {
-  const petyaLogs = useMemo(() => {
-    return logs
-      .filter(l => l.exerciseId === exercise.id && l.athleteId === 'petya')
-      .sort((a, b) => a.date.localeCompare(b.date));
-  }, [logs, exercise.id]);
+  const rows = useMemo(
+    () =>
+      athletes
+        .filter(athlete => selectedAthleteId === 'all' || athlete.id === selectedAthleteId)
+        .map(athlete => ({
+          athlete,
+          logs: logs
+            .filter(l => l.exerciseId === exercise.id && l.athleteId === athlete.id)
+            .sort((a, b) => a.date.localeCompare(b.date)),
+        }))
+        .filter(row => row.logs.length > 0),
+    [athletes, logs, exercise.id, selectedAthleteId]
+  );
 
-  const romaLogs = useMemo(() => {
-    return logs
-      .filter(l => l.exerciseId === exercise.id && l.athleteId === 'roma')
-      .sort((a, b) => a.date.localeCompare(b.date));
-  }, [logs, exercise.id]);
-
-  const maxRepsGlobal = useMemo(() => {
-    const petyaMax = petyaLogs.length > 0 ? Math.max(...petyaLogs.map(l => l.reps)) : 0;
-    const romaMax = romaLogs.length > 0 ? Math.max(...romaLogs.map(l => l.reps)) : 0;
-    return Math.max(petyaMax, romaMax, exercise.defaultReps, 8);
-  }, [petyaLogs, romaLogs, exercise.defaultReps]);
-
-  const hasPetyaLogs = petyaLogs.length > 0;
-  const hasRomaLogs = romaLogs.length > 0;
-
-  // Decide if we should render this card
-  const showCard = selectedAthleteId === 'all'
-    ? (hasPetyaLogs || hasRomaLogs)
-    : (selectedAthleteId === 'petya' ? hasPetyaLogs : hasRomaLogs);
-
-  if (!showCard) {
+  if (rows.length === 0) {
     return null;
   }
+
+  const maxRepsGlobal = Math.max(...rows.flatMap(row => row.logs.map(l => l.reps)), exercise.defaultReps, 8);
 
   return (
     <div className="bg-card-dark p-4 sm:p-5 rounded-xl border border-border-dark shadow-md flex flex-col justify-between space-y-4">
@@ -984,31 +905,22 @@ function ExerciseProgressCard({ exercise, logs, selectedAthleteId }: {
 
       {/* Rows of Staircases */}
       <div className="space-y-4">
-        {(selectedAthleteId === 'all' || selectedAthleteId === 'petya') && (
-          <StaircaseRow
-            athleteName="Петя"
-            athleteId="petya"
-            logs={petyaLogs}
-            colorClass="bg-indigo-500"
-            bgClass="bg-indigo-600/20 border border-indigo-500/20"
-            activeColorClass="text-indigo-400"
-            maxRepsGlobal={maxRepsGlobal}
-            unit={exercise.unit}
-          />
-        )}
-
-        {(selectedAthleteId === 'all' || selectedAthleteId === 'roma') && (
-          <StaircaseRow
-            athleteName="Рома"
-            athleteId="roma"
-            logs={romaLogs}
-            colorClass="bg-orange-500"
-            bgClass="bg-orange-600/20 border border-orange-500/20"
-            activeColorClass="text-orange-400"
-            maxRepsGlobal={maxRepsGlobal}
-            unit={exercise.unit}
-          />
-        )}
+        {rows.map(({ athlete, logs: athleteLogs }) => {
+          const style = getAthleteStyle(athlete.id);
+          return (
+            <StaircaseRow
+              key={athlete.id}
+              athleteName={athlete.name}
+              athleteId={athlete.id}
+              logs={athleteLogs}
+              colorClass={style.solid}
+              bgClass={style.bar}
+              activeColorClass={style.text}
+              maxRepsGlobal={maxRepsGlobal}
+              unit={exercise.unit}
+            />
+          );
+        })}
       </div>
     </div>
   );
@@ -1027,6 +939,7 @@ function StaircaseRow({
   maxRepsGlobal,
   unit
 }: {
+  key?: string;
   athleteName: string;
   athleteId: string;
   logs: LogEntry[];

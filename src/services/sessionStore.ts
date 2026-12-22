@@ -13,8 +13,10 @@ export interface SetInput {
 
 export interface WorkoutSession {
   step: 'pick' | 'log';
+  athleteIds?: string[]; // Missing in sessions saved before athletes could be picked
   exerciseIds: string[]; // In the order they were picked
   inputs: Record<string, SetInput>; // Only values the coach changed, keyed by `${exerciseId}_${athleteId}`
+  knownLogKeys?: string[]; // Saved rows this screen has shown; only these may be removed on save
   saved: boolean;
   touchedOn: string; // YYYY-MM-DD
 }
