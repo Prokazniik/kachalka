@@ -30,11 +30,11 @@ npm run build
 
 ID таблицы и адрес скрипта меняются в приложении через шестерёнку.
 
-## Telegram Mini App
+## Telegram
 
-1. Разместите сайт по HTTPS.
-2. В @BotFather создайте бота командой `/newbot`.
-3. Там же откройте `/mybots`, выберите бота, затем Bot Settings → Menu Button и укажите адрес сайта.
+Бот [@kachalka_ai](https://t.me/kachalka_ai) отвечает на `/open` и `/start`, а при добавлении в группу сам присылает кнопку. Ответы отдаёт `api/telegram.js` на Vercel, токен ему не нужен.
+
+Чтобы кнопка в группе сразу открывала приложение, в @BotFather один раз включается главное приложение: `/mybots` → бот → Bot Settings → Configure Mini App → Enable Mini App, адрес сайта.
 
 ## Картинки
 

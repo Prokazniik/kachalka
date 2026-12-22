@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { Calendar, Check, ChevronLeft, Dumbbell, LayoutGrid, Lock, Play, RotateCcw, Trash2, Unlock } from 'lucide-react';
+import { Check, ChevronLeft, Dumbbell, LayoutGrid, Lock, Play, RotateCcw, Trash2, Unlock } from 'lucide-react';
 import { Athlete, Exercise, LogEntry, ClosedExercise } from '../types';
 import { findPreviousResult } from '../services/dbService';
 import { LIBRARY_EXERCISES, findCatalogItem } from '../services/exerciseCatalog';
@@ -16,6 +16,7 @@ import {
   saveSessionState,
   toLocalDateString,
 } from '../services/sessionStore';
+import DatePicker from './DatePicker';
 import ExercisePicker from './ExercisePicker';
 
 interface WorkoutTrackerProps {
@@ -153,19 +154,12 @@ export default function WorkoutTracker({
 
     return (
       <div className="max-w-md mx-auto bg-card-dark border border-border-dark rounded-2xl p-5 sm:p-6 space-y-5">
-        <h2 className="text-2xl font-black text-white">Новая тренировка</h2>
-        <label className="block space-y-2">
-          <span className="flex items-center gap-1.5 text-sm font-bold text-gray-300">
-            <Calendar className="h-4 w-4 text-accent-lime" />
-            Дата
-          </span>
-          <input
-            type="date"
-            value={startDate}
-            onChange={e => setStartDate(e.target.value)}
-            className="block w-full min-w-0 h-14 appearance-none bg-input-dark border border-border-dark text-white text-lg rounded-lg px-3 focus:outline-none focus:ring-2 focus:ring-accent-lime/50 [color-scheme:dark]"
-          />
-        </label>
+        <h2 className="text-sm font-bold text-gray-300">Когда тренировка?</h2>
+        <DatePicker
+          value={startDate}
+          workoutDates={new Set(logs.map(log => log.date))}
+          onChange={setStartDate}
+        />
 
         {shown.length > 0 && (
           <div className="bg-black/30 border border-border-dark rounded-lg p-3 text-sm">
@@ -178,7 +172,6 @@ export default function WorkoutTracker({
 
         <button
           type="button"
-          disabled={!startDate}
           onClick={handleStart}
           className="w-full inline-flex items-center justify-center gap-2 bg-accent-lime hover:bg-lime-400 disabled:opacity-40 text-black font-black text-base rounded-xl px-6 py-4 cursor-pointer transition-colors"
         >
