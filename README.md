@@ -1,20 +1,43 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Качалка
 
-# Run and deploy your AI Studio app
+Дневник тренировок Пети и Ромы. База данных хранится в Google Таблице.
 
-This contains everything you need to run your app locally.
+Как пользоваться: выбрать дату, отметить упражнения на карточках, создать тренировку, поправить вес, повторы и подходы, сохранить. Значения подставляются из прошлой тренировки, а если её нет, из базовых значений упражнения.
 
-View your app in AI Studio: https://ai.studio/apps/caa81a78-9684-484b-b3cd-2399c58da934
+## Запуск на компьютере
 
-## Run Locally
+Нужен Node.js 20 или новее.
 
-**Prerequisites:**  Node.js
+```bash
+npm ci
+npm run dev
+```
 
+## Обновление на сервере
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+```bash
+git pull
+npm ci
+npm run build
+```
+
+Готовый сайт лежит в папке `dist`: её и должен раздавать веб-сервер.
+
+## Доступ к Google Таблице
+
+- Чтение: таблица открыта по ссылке с ролью «Читатель».
+- Запись: Apps Script развёрнут как веб-приложение, запуск от вашего имени, доступ «Все».
+
+ID таблицы и адрес скрипта меняются в приложении через шестерёнку.
+
+## Telegram Mini App
+
+1. Разместите сайт по HTTPS.
+2. В @BotFather создайте бота командой `/newbot`.
+3. Там же откройте `/mybots`, выберите бота, затем Bot Settings → Menu Button и укажите адрес сайта.
+
+## Картинки
+
+Иллюстрации упражнений: [RepDB](https://repdb.co). Лицензия требует видимую ссылку, она стоит внизу приложения.
+
+Картинка и описание подбираются по названию упражнения в `src/services/exerciseCatalog.ts`.

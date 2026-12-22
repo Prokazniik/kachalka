@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   loadInitialData, 
   saveAllData,
@@ -14,14 +14,13 @@ import {
   SEED_CLOSED
 } from './services/dbService';
 import { Athlete, Exercise, Workout, LogEntry, ClosedExercise } from './types';
+import { toLocalDateString } from './services/sessionStore';
 import WorkoutTracker from './components/WorkoutTracker';
-import TemplateEditor from './components/TemplateEditor';
 import StatsViewer from './components/StatsViewer';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Dumbbell, 
   TrendingUp, 
-  BookOpen, 
   Users, 
   Calendar, 
   Activity, 
@@ -39,12 +38,6 @@ import {
   getAppsScriptUrl,
   setActiveSpreadsheetId,
   setAppsScriptUrl,
-  appendLogEntries,
-  overwriteLogs,
-  overwriteExercises,
-  overwriteWorkouts,
-  overwriteClosed,
-  overwritePay,
   setupSpreadsheetAndSeed,
   loadDataFromSpreadsheet,
 } from './services/googleSheetsService';
@@ -228,7 +221,7 @@ export default function App() {
     paidWorkouts: string[];
   } | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'workout' | 'templates' | 'stats'>('workout');
+  const [activeTab, setActiveTab] = useState<'workout' | 'stats'>('workout');
   const [connectionStatus, setConnectionStatus] = useState<'connecting' | 'success' | 'failed' | 'offline'>('connecting');
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -314,12 +307,21 @@ export default function App() {
     setConnectionStatus('offline');
   };
 
-  // Sync state helper to write back to Google Sheets in the background when active
-  const syncToSheets = async (updatedState: NonNullable<typeof data>) => {
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'failed'>('idle');
+  const syncQueue = useRef<Promise<void>>(Promise.resolve());
+  const latestSync = useRef(0);
+
+  // Writes the whole state to Google Sheets in the background. Each write replaces every sheet,
+  // so they run one after another: an older write finishing last would undo a newer one.
+  const syncToSheets = (updatedState: NonNullable<typeof data>) => {
     if (connectionStatus === 'offline') return; // Bypass sync if we are in offline mode
     const sheetId = getActiveSpreadsheetId();
-    const appsScriptUrl = getAppsScriptUrl();
-    if (sheetId && appsScriptUrl) {
+    if (!sheetId || !getAppsScriptUrl()) return;
+
+    const syncId = ++latestSync.current;
+    setSyncStatus('syncing');
+    syncQueue.current = syncQueue.current.then(async () => {
+      if (syncId !== latestSync.current) return; // A newer state is already queued
       try {
         await setupSpreadsheetAndSeed(
           sheetId,
@@ -329,10 +331,12 @@ export default function App() {
           updatedState.closed,
           updatedState.paidWorkouts || []
         );
+        if (syncId === latestSync.current) setSyncStatus('idle');
       } catch (err) {
         console.warn('Background Google Sheets sync failed:', err);
+        if (syncId === latestSync.current) setSyncStatus('failed');
       }
-    }
+    });
   };
 
   // Copy code utility
@@ -555,251 +559,53 @@ export default function App() {
     );
   }
 
-  // Handle saving workout log entries
-  const handleSaveLogs = (newLogs: LogEntry[]) => {
-    setData(prev => {
-      if (!prev) return prev;
-      
-      const freshLogs = prev.logs.filter(oldLog => {
-        const matchesNew = newLogs.some(
-          newLog => 
-            newLog.date === oldLog.date && 
-            newLog.athleteId === oldLog.athleteId && 
-            newLog.exerciseId === oldLog.exerciseId && 
-            newLog.workoutId === oldLog.workoutId
-        );
-        return !matchesNew;
-      });
-
-      const updated = {
-        ...prev,
-        logs: [...freshLogs, ...newLogs],
-      };
-      
-      saveAllData(updated);
-      
-      // Background Sync using setupAndSeed to keep Google Sheets state in perfect sync and prevent duplicates
-      syncToSheets(updated);
-
-      return updated;
-    });
+  const updateData = (change: (prev: NonNullable<typeof data>) => NonNullable<typeof data>) => {
+    if (!data) return;
+    const updated = change(data);
+    setData(updated);
+    saveAllData(updated);
+    syncToSheets(updated);
   };
 
-  // Handle deleting all log entries for a specific workout on a specific date
-  const handleDeleteWorkoutLogs = (date: string, workoutId: string) => {
-    setData(prev => {
-      if (!prev) return prev;
+  // Rows this app can show; anything else on the same date in the sheet is left alone
+  const isShownLog = (log: LogEntry, date: string) =>
+    log.date === date &&
+    !!data?.exercises.some(ex => ex.id === log.exerciseId) &&
+    !!data?.athletes.some(a => a.id === log.athleteId);
 
-      const updatedLogs = prev.logs.filter(
-        log => !(log.date === date && log.workoutId === workoutId)
-      );
+  // A workout is everything logged on one date, so saving replaces that date's rows
+  const handleSaveWorkout = (date: string, newLogs: LogEntry[], newExercises: Exercise[]) => {
+    updateData(prev => ({
+      ...prev,
+      exercises: [...prev.exercises, ...newExercises],
+      logs: [...prev.logs.filter(log => !isShownLog(log, date)), ...newLogs],
+    }));
+  };
 
-      const updated = {
-        ...prev,
-        logs: updatedLogs,
-      };
+  const handleDeleteWorkout = (date: string) => {
+    updateData(prev => ({ ...prev, logs: prev.logs.filter(log => !isShownLog(log, date)) }));
+  };
 
-      saveAllData(updated);
-
-      // Background Sync - overwrite the entire logs sheet with the updated records
-      syncToSheets(updated);
-
-      return updated;
-    });
+  const handleAddExercise = (exercise: Exercise) => {
+    updateData(prev => ({ ...prev, exercises: [...prev.exercises, exercise] }));
   };
 
   // Toggle closed status for an athlete's exercise
   const handleToggleCloseExercise = (athleteId: string, exerciseId: string) => {
-    setData(prev => {
-      if (!prev) return prev;
-      
-      const isAlreadyClosed = prev.closed.some(
-        c => c.athleteId === athleteId && c.exerciseId === exerciseId
-      );
-
-      let updatedClosedList: ClosedExercise[];
-      if (isAlreadyClosed) {
-        updatedClosedList = prev.closed.filter(
-          c => !(c.athleteId === athleteId && c.exerciseId === exerciseId)
-        );
-      } else {
-        updatedClosedList = [
-          ...prev.closed,
-          {
-            athleteId,
-            exerciseId,
-            closedAt: new Date().toISOString().split('T')[0],
-          }
-        ];
-      }
-
-      const updated = {
+    updateData(prev => {
+      const others = prev.closed.filter(c => !(c.athleteId === athleteId && c.exerciseId === exerciseId));
+      const wasClosed = others.length !== prev.closed.length;
+      return {
         ...prev,
-        closed: updatedClosedList,
+        closed: wasClosed
+          ? others
+          : [...others, { athleteId, exerciseId, closedAt: toLocalDateString(new Date()) }],
       };
-
-      saveAllData(updated);
-
-      // Background Sync
-      syncToSheets(updated);
-
-      return updated;
     });
   };
 
-  // Add exercise directly to exercise каталог and optionally link to active workout template
-  const handleAddExerciseToWorkout = (workoutId: string, exerciseName: string, defaultWeight: number, defaultReps: number, defaultSets: number) => {
-    setData(prev => {
-      if (!prev) return prev;
-
-      const existingEx = prev.exercises.find(ex => ex.name.toLowerCase() === exerciseName.toLowerCase());
-      let finalExId = existingEx?.id;
-      let updatedExercises = [...prev.exercises];
-
-      if (!existingEx) {
-        finalExId = `ex_${Date.now()}`;
-        const newEx: Exercise = {
-          id: finalExId,
-          name: exerciseName,
-          defaultWeight,
-          defaultReps,
-          defaultSets,
-          unit: 'кг',
-        };
-        updatedExercises.push(newEx);
-      }
-
-      const updatedWorkouts = prev.workouts.map(w => {
-        if (w.id === workoutId && finalExId) {
-          if (!w.exerciseIds.includes(finalExId)) {
-            return {
-              ...w,
-              exerciseIds: [...w.exerciseIds, finalExId],
-            };
-          }
-        }
-        return w;
-      });
-
-      const updated = {
-        ...prev,
-        exercises: updatedExercises,
-        workouts: updatedWorkouts,
-      };
-
-      saveAllData(updated);
-
-      // Background Sync
-      syncToSheets(updated);
-
-      return updated;
-    });
-  };
-
-  // Create new Workout Template
-  const handleAddWorkout = (name: string, exerciseIds: string[]) => {
-    setData(prev => {
-      if (!prev) return prev;
-      
-      const newWorkout: Workout = {
-        id: `workout_${Date.now()}`,
-        name,
-        exerciseIds,
-      };
-
-      const updatedWorkouts = [...prev.workouts, newWorkout];
-      const updated = {
-        ...prev,
-        workouts: updatedWorkouts,
-      };
-
-      saveAllData(updated);
-
-      // Background Sync
-      syncToSheets(updated);
-
-      return updated;
-    });
-  };
-
-  // Add simple catalog exercise definition
-  const handleAddExerciseToCatalog = (name: string, defaultWeight: number, defaultReps: number, defaultSets: number) => {
-    setData(prev => {
-      if (!prev) return prev;
-
-      const newEx: Exercise = {
-        id: `ex_${Date.now()}`,
-        name,
-        defaultWeight,
-        defaultReps,
-        defaultSets,
-        unit: 'кг',
-      };
-
-      const updatedExercises = [...prev.exercises, newEx];
-      const updated = {
-        ...prev,
-        exercises: updatedExercises,
-      };
-
-      saveAllData(updated);
-
-      // Background Sync
-      syncToSheets(updated);
-
-      return updated;
-    });
-  };
-
-  // Modify exercise composition of a workout template
-  const handleUpdateWorkoutExercises = (workoutId: string, exerciseIds: string[]) => {
-    setData(prev => {
-      if (!prev) return prev;
-
-      const updatedWorkouts = prev.workouts.map(w => {
-        if (w.id === workoutId) {
-          return {
-            ...w,
-            exerciseIds,
-          };
-        }
-        return w;
-      });
-
-      const updated = {
-        ...prev,
-        workouts: updatedWorkouts,
-      };
-
-      saveAllData(updated);
-
-      // Background Sync
-      syncToSheets(updated);
-
-      return updated;
-    });
-  };
-
-  const handleUpdatePaidWorkouts = (updatedPaidWorkouts: string[]) => {
-    setData(prev => {
-      if (!prev) return null;
-      const updated = {
-        ...prev,
-        paidWorkouts: updatedPaidWorkouts,
-      };
-
-      saveAllData(updated);
-      syncToSheets(updated);
-
-      const sheetId = getActiveSpreadsheetId();
-      if (sheetId && updated.logs) {
-        overwritePay(sheetId, updated.logs, updatedPaidWorkouts).catch(err => {
-          console.warn('overwritePay failed:', err);
-        });
-      }
-
-      return updated;
-    });
+  const handleUpdatePaidWorkouts = (paidWorkouts: string[]) => {
+    updateData(prev => ({ ...prev, paidWorkouts }));
   };
 
   const totalSetsLogged = data?.logs.reduce((sum, log) => sum + log.sets, 0) || 0;
@@ -808,22 +614,41 @@ export default function App() {
   return (
     <div className="min-h-screen bg-bg-dark text-[#E0E0E0] font-sans flex flex-col selection:bg-accent-lime selection:text-black">
       {/* Top Navigation Coach Bar */}
-      <header className="bg-black border-b border-border-dark sticky top-0 z-30">
+      <header className="bg-black border-b border-border-dark sticky top-0 z-30 pt-[env(safe-area-inset-top)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16">
+          <div className="flex justify-between items-center gap-2 h-16">
             {/* Logo */}
             <div className="flex items-center gap-2.5">
               <div className="w-10 h-10 rounded-xl bg-accent-lime flex items-center justify-center shadow-lg shadow-accent-lime/15">
                 <Dumbbell className="h-5 w-5 text-black" />
               </div>
-              <div>
+              <div className="hidden sm:block">
                 <h1 className="font-black italic text-lg sm:text-xl tracking-tighter text-accent-lime leading-none">КАЧАЛКА</h1>
                 <span className="text-[10px] text-gray-500 font-bold uppercase tracking-widest font-mono">Coach Pro v1.0</span>
               </div>
             </div>
 
+            <nav className="flex bg-card-dark border border-border-dark rounded-xl p-1" aria-label="Разделы">
+              {([
+                ['workout', 'Тренировка', Dumbbell],
+                ['stats', 'Статистика', TrendingUp],
+              ] as const).map(([tab, label, Icon]) => (
+                <button
+                  key={tab}
+                  onClick={() => setActiveTab(tab)}
+                  aria-current={activeTab === tab ? 'page' : undefined}
+                  className={`h-10 flex items-center gap-1.5 px-2.5 sm:px-4 text-[13px] font-bold rounded-lg cursor-pointer transition-colors ${
+                    activeTab === tab ? 'bg-accent-lime text-black' : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  <Icon className="hidden sm:block h-4 w-4" />
+                  {label}
+                </button>
+              ))}
+            </nav>
+
             {/* Micro Metrics Dashboard Banner */}
-            <div className="hidden md:flex items-center gap-6 text-xs text-gray-400 border-l border-border-dark pl-6">
+            <div className="hidden lg:flex items-center gap-6 text-xs text-gray-400 border-l border-border-dark pl-6">
               <div className="flex items-center gap-1.5">
                 <Users className="h-4 w-4 text-accent-lime/80" />
                 <span>Спортсмены: <strong className="text-white font-bold font-mono">Петя, Рома</strong></span>
@@ -846,7 +671,7 @@ export default function App() {
                   setTempAppsScriptUrl(getAppsScriptUrl() || '');
                   setShowSettingsModal(true);
                 }}
-                className="p-1.5 rounded-lg bg-card-dark hover:bg-[#202020] border border-border-dark transition-colors group cursor-pointer"
+                className="w-11 h-11 flex items-center justify-center rounded-lg bg-card-dark hover:bg-[#202020] border border-border-dark transition-colors group cursor-pointer"
                 title="Настройки подключения"
               >
                 <Settings className="h-4 w-4 text-gray-400 group-hover:text-accent-lime transition-colors" />
@@ -854,7 +679,7 @@ export default function App() {
               
               <button
                 onClick={handleConnect}
-                className={`inline-flex items-center gap-1.5 bg-card-dark text-[11px] font-bold uppercase tracking-wider px-3 py-1.5 rounded-lg border border-border-dark transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 bg-card-dark text-[11px] font-bold uppercase tracking-wider min-w-11 h-11 justify-center px-3 rounded-lg border border-border-dark transition-all cursor-pointer ${
                   connectionStatus === 'success' 
                     ? 'text-[#C1FF72] hover:text-white' 
                     : connectionStatus === 'offline'
@@ -865,8 +690,8 @@ export default function App() {
               >
                 {connectionStatus === 'success' ? (
                   <>
-                    <Wifi className="h-3.5 w-3.5 text-accent-lime animate-pulse" />
-                    <span className="hidden sm:inline">Sheets БД</span>
+                    <Wifi className={`h-3.5 w-3.5 text-accent-lime ${syncStatus === 'syncing' ? 'animate-pulse' : ''}`} />
+                    <span className="hidden sm:inline">{syncStatus === 'syncing' ? 'Запись…' : 'Sheets БД'}</span>
                   </>
                 ) : (
                   <>
@@ -878,51 +703,24 @@ export default function App() {
             </div>
           </div>
         </div>
-
-        {/* Tab Controls */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 border-t border-border-dark bg-black/40">
-          <nav className="flex space-x-1 py-2 overflow-x-auto scrollbar-none" aria-label="Tabs">
-            <button
-              onClick={() => setActiveTab('workout')}
-              className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg whitespace-nowrap transition-all uppercase tracking-wider ${
-                activeTab === 'workout'
-                  ? 'bg-accent-lime text-black shadow-md shadow-accent-lime/20'
-                  : 'text-gray-400 hover:text-white hover:bg-white/5'
-              }`}
-            >
-              <Dumbbell className="h-4 w-4" />
-              <span>⚡ Тренировка</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('templates')}
-              className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg whitespace-nowrap transition-all uppercase tracking-wider ${
-                activeTab === 'templates'
-                  ? 'bg-accent-lime text-black shadow-md shadow-accent-lime/20'
-                  : 'text-gray-400 hover:text-white hover:bg-white/5'
-              }`}
-            >
-              <BookOpen className="h-4 w-4" />
-              <span>📋 Шаблоны</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('stats')}
-              className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg whitespace-nowrap transition-all uppercase tracking-wider ${
-                activeTab === 'stats'
-                  ? 'bg-accent-lime text-black shadow-md shadow-accent-lime/20'
-                  : 'text-gray-400 hover:text-white hover:bg-white/5'
-              }`}
-            >
-              <TrendingUp className="h-4 w-4" />
-              <span>📈 Статистика</span>
-            </button>
-          </nav>
-        </div>
       </header>
 
       {/* Main Workspace Body with Transitions */}
-      <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full">
+      <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 w-full">
+        {syncStatus === 'failed' && data && (
+          <div role="alert" className="mb-5 flex flex-col sm:flex-row sm:items-center gap-3 bg-red-950/40 border border-red-500/40 rounded-xl p-4 text-sm text-red-200">
+            <AlertTriangle className="h-5 w-5 text-red-400 shrink-0" />
+            <p className="flex-1">
+              Не удалось записать в Google Таблицу. Данные сохранены только на этом устройстве, не обновляйте страницу до повторной отправки.
+            </p>
+            <button
+              onClick={() => syncToSheets(data)}
+              className="shrink-0 bg-red-500 hover:bg-red-400 text-white font-bold rounded-lg px-4 py-2.5 cursor-pointer"
+            >
+              Повторить
+            </button>
+          </div>
+        )}
         <AnimatePresence mode="wait">
           {data && (
             <motion.div
@@ -936,23 +734,12 @@ export default function App() {
                 <WorkoutTracker
                   athletes={data.athletes}
                   exercises={data.exercises}
-                  workouts={data.workouts}
                   logs={data.logs}
                   closed={data.closed}
-                  onSaveLogs={handleSaveLogs}
-                  onDeleteWorkoutLogs={handleDeleteWorkoutLogs}
+                  onSaveWorkout={handleSaveWorkout}
+                  onDeleteWorkout={handleDeleteWorkout}
                   onToggleCloseExercise={handleToggleCloseExercise}
-                  onAddExerciseToWorkout={handleAddExerciseToWorkout}
-                />
-              )}
-
-              {activeTab === 'templates' && (
-                <TemplateEditor
-                  exercises={data.exercises}
-                  workouts={data.workouts}
-                  onAddWorkout={handleAddWorkout}
-                  onAddExercise={handleAddExerciseToCatalog}
-                  onUpdateWorkoutExercises={handleUpdateWorkoutExercises}
+                  onAddExercise={handleAddExercise}
                 />
               )}
 
@@ -1039,6 +826,9 @@ export default function App() {
       <footer className="bg-black/40 border-t border-border-dark py-6 mt-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-xs text-gray-500 font-mono space-y-1">
           <div>КАЧАЛКА Coach Pro MVP — Прогресс-Логгер для Пети и Ромы. Синхронизировано в реальном времени.</div>
+          <div>
+            <a href="https://repdb.co" target="_blank" rel="noreferrer" className="hover:text-gray-300 underline">Exercise data by RepDB (repdb.co)</a>
+          </div>
           <div className="text-[10px] text-gray-600">Spreadsheet ID: <span className="font-mono">{getActiveSpreadsheetId()}</span></div>
         </div>
       </footer>
