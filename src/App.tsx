@@ -434,15 +434,15 @@ export default function App() {
         data?.athletes.some(a => a.id === log.athleteId)
     );
 
-  // A workout is everything logged on one date
+  // Only this workout's own athletes are passed in; others may have a separate workout on the same date
   const handleSaveWorkout = (date: string, newLogs: LogEntry[], addExercises: Exercise[], knownLogKeys: string[]) => {
     const logChanges = diffLogs(getShownLogs(date), newLogs, knownLogKeys);
     const athleteIds = [...new Set(logChanges.saveLogs.map(log => log.athleteId))];
     commit(createChange({ ...logChanges, addExercises, sessions: athleteIds.map(id => toPaySession(date, id)) }));
   };
 
-  const handleDeleteWorkout = (date: string) => {
-    const shown = getShownLogs(date);
+  const handleDeleteWorkout = (date: string, athleteIds: string[]) => {
+    const shown = getShownLogs(date).filter(log => athleteIds.includes(log.athleteId));
     commit(createChange(diffLogs(shown, [], shown.map(logKey))));
   };
 

@@ -4,15 +4,17 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { Check, ChevronLeft, Dumbbell, LayoutGrid, Lock, Play, RotateCcw, Trash2, Unlock } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Dumbbell, LayoutGrid, Lock, Play, RotateCcw, Trash2, Unlock } from 'lucide-react';
 import { Athlete, Exercise, LogEntry, ClosedExercise } from '../types';
 import { findPreviousResult } from '../services/dbService';
+import { getAthleteGroups } from '../services/workouts';
 import { logKey } from '../services/syncQueue';
 import { LIBRARY_EXERCISES, findCatalogItem } from '../services/exerciseCatalog';
 import {
   SessionState,
   SetInput,
   WorkoutSession,
+  getSessionKey,
   loadSessionState,
   saveSessionState,
   toLocalDateString,
@@ -28,7 +30,7 @@ interface WorkoutTrackerProps {
   logs: LogEntry[];
   closed: ClosedExercise[];
   onSaveWorkout: (date: string, newLogs: LogEntry[], newExercises: Exercise[], knownLogKeys: string[]) => void;
-  onDeleteWorkout: (date: string) => void;
+  onDeleteWorkout: (date: string, athleteIds: string[]) => void;
   onToggleCloseExercise: (athleteId: string, exerciseId: string) => void;
   onAddExercise: (exercise: Exercise) => void;
 }
@@ -97,141 +99,184 @@ export default function WorkoutTracker({
   onAddExercise,
 }: WorkoutTrackerProps) {
   const [state, setState] = useState<SessionState>(loadSessionState);
-  const [startDate, setStartDate] = useState(() => state.activeDate ?? toLocalDateString(new Date()));
+  const [startDate, setStartDate] = useState(() => (state.activeKey && state.sessions[state.activeKey]?.date) || toLocalDateString(new Date()));
   const [pickedAthleteIds, setPickedAthleteIds] = useState<string[] | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => saveSessionState(state), [state]);
 
-  const date = state.activeDate;
-  const session = date ? state.sessions[date] : undefined;
+  const session = state.activeKey ? state.sessions[state.activeKey] : undefined;
 
   useEffect(() => {
     setConfirmDelete(false);
     window.scrollTo(0, 0);
-  }, [date, session?.step]);
+  }, [state.activeKey, session?.step]);
 
   const findExercise = (id: string) =>
     exercises.find(ex => ex.id === id) ?? LIBRARY_EXERCISES.find(ex => ex.id === id);
 
-  const loggedExercises = (forDate: string): Exercise[] => {
-    const ids = new Set(logs.filter(log => log.date === forDate).map(log => log.exerciseId));
-    return [...ids].map(id => exercises.find(ex => ex.id === id)).filter((ex): ex is Exercise => !!ex);
-  };
+  const getLogs = (date: string, athleteIds: string[]) =>
+    logs.filter(log => log.date === date && athleteIds.includes(log.athleteId));
 
-  const loggedAthleteIds = (forDate: string) =>
-    allAthletes.map(a => a.id).filter(id => logs.some(log => log.date === forDate && log.athleteId === id));
+  const toExercises = (ids: string[]) =>
+    [...new Set(ids)].map(findExercise).filter((ex): ex is Exercise => !!ex);
 
-  // Whoever trained on this date, otherwise whoever came last time
-  const getDefaultAthleteIds = (forDate: string): string[] => {
-    const onDate = loggedAthleteIds(forDate);
-    if (onDate.length > 0) return onDate;
-    const lastDate = logs.reduce((max, log) => (log.date > max ? log.date : max), '');
-    const last = loggedAthleteIds(lastDate);
-    return last.length > 0 ? last : allAthletes.map(a => a.id);
-  };
+  const getLoggedExerciseIds = (date: string, athleteIds: string[]) =>
+    toExercises(getLogs(date, athleteIds).map(log => log.exerciseId)).map(ex => ex.id);
 
-  const getLogKeys = (forDate: string) => logs.filter(log => log.date === forDate).map(logKey);
+  const getNames = (athleteIds: string[]) =>
+    allAthletes.filter(a => athleteIds.includes(a.id)).map(a => a.name).join(', ');
 
   // A saved workout follows the data: what was entered on another phone shows up here
   useEffect(() => {
-    if (!date || !session?.saved) return;
-    const union = (own: string[], added: string[]) => [...new Set([...own, ...added])];
+    if (!session?.saved) return;
+    const { date, athleteIds } = session;
     updateSession({
-      exerciseIds: union(session.exerciseIds, loggedExercises(date).map(ex => ex.id)),
-      athleteIds: union(session.athleteIds ?? [], loggedAthleteIds(date)),
-      knownLogKeys: getLogKeys(date),
+      exerciseIds: [...new Set([...session.exerciseIds, ...getLoggedExerciseIds(date, athleteIds)])],
+      knownLogKeys: getLogs(date, athleteIds).map(logKey),
     });
-  }, [logs, date, session?.saved]);
+  }, [logs, state.activeKey, session?.saved]);
 
   const updateSession = (patch: Partial<WorkoutSession>) =>
     setState(prev => {
-      if (!prev.activeDate) return prev;
-      const current = prev.sessions[prev.activeDate];
+      if (!prev.activeKey) return prev;
+      const current = prev.sessions[prev.activeKey];
       return {
         ...prev,
         sessions: {
           ...prev.sessions,
-          [prev.activeDate]: { ...current, touchedOn: toLocalDateString(new Date()), ...patch },
+          [prev.activeKey]: { ...current, touchedOn: toLocalDateString(new Date()), ...patch },
         },
       };
     });
 
-  const closeSession = () => setState(prev => ({ ...prev, activeDate: null }));
+  const openSession = (next: WorkoutSession) => {
+    const key = getSessionKey(next.date, next.athleteIds);
+    setPickedAthleteIds(null);
+    setState(prev => ({
+      activeKey: key,
+      sessions: { ...prev.sessions, [key]: { ...next, touchedOn: toLocalDateString(new Date()) } },
+    }));
+  };
 
-  // ---------- Step 1: date ----------
-  if (!date || !session) {
-    const draft = state.sessions[startDate];
-    const unsavedDraft = draft && !draft.saved && draft.exerciseIds.length > 0 ? draft : null;
-    const saved = loggedExercises(startDate);
-    const shown = unsavedDraft
-      ? unsavedDraft.exerciseIds.map(findExercise).filter((ex): ex is Exercise => !!ex)
-      : saved;
+  const closeSession = () => setState(prev => ({ ...prev, activeKey: null }));
 
-    const athleteIds = pickedAthleteIds ?? unsavedDraft?.athleteIds ?? getDefaultAthleteIds(startDate);
+  const removeSession = (key: string) =>
+    setState(prev => {
+      const { [key]: _removed, ...sessions } = prev.sessions;
+      return { activeKey: null, sessions };
+    });
 
-    const handleStart = () => {
-      const next: WorkoutSession = {
-        ...(unsavedDraft ?? {
-          step: saved.length > 0 ? 'log' : 'pick',
-          exerciseIds: saved.map(ex => ex.id),
-          inputs: {},
-          knownLogKeys: getLogKeys(startDate),
-          saved: saved.length > 0 && pickedAthleteIds === null,
-        }),
+  // ---------- Step 1: date and athletes ----------
+  if (!session) {
+    const drafts = Object.values<WorkoutSession>(state.sessions).filter(
+      s => s.date === startDate && !s.saved && (s.exerciseIds.length > 0 || getLogs(startDate, s.athleteIds).length > 0)
+    );
+    const draftAthleteIds = drafts.flatMap(d => d.athleteIds);
+    const savedWorkouts: WorkoutSession[] = getAthleteGroups(logs, startDate)
+      .filter(group => !group.some(id => draftAthleteIds.includes(id)))
+      .map(athleteIds => ({
+        step: 'log',
+        date: startDate,
         athleteIds,
-        touchedOn: toLocalDateString(new Date()),
-      };
-      setPickedAthleteIds(null);
-      setState(prev => ({ activeDate: startDate, sessions: { ...prev.sessions, [startDate]: next } }));
-    };
+        exerciseIds: getLoggedExerciseIds(startDate, athleteIds),
+        inputs: {},
+        knownLogKeys: getLogs(startDate, athleteIds).map(logKey),
+        saved: true,
+        touchedOn: startDate,
+      }));
+    const dayWorkouts = [...drafts, ...savedWorkouts];
+
+    // Someone already in one of the day's workouts cannot start a second one
+    const freeAthletes = allAthletes.filter(a => !dayWorkouts.some(w => w.athleteIds.includes(a.id)));
+    const freeIds = freeAthletes.map(a => a.id);
+
+    // Whoever came last time and is still free
+    const lastDate = logs.reduce((max, log) => (log.date > max && log.date !== startDate ? log.date : max), '');
+    const cameLastTime = freeIds.filter(id => getLogs(lastDate, [id]).length > 0);
+    const defaultIds = cameLastTime.length > 0 && dayWorkouts.length === 0 ? cameLastTime : freeIds;
+    const athleteIds = pickedAthleteIds ?? defaultIds;
 
     return (
-      <div className="max-w-md mx-auto bg-card-dark border border-border-dark rounded-2xl p-5 sm:p-6 space-y-5">
-        <h2 className="text-sm font-bold text-gray-300">Когда тренировка?</h2>
-        <DatePicker
-          value={startDate}
-          workoutDates={new Set(logs.map(log => log.date))}
-          onChange={next => {
-            setStartDate(next);
-            setPickedAthleteIds(null);
-          }}
-        />
-
-        <div className="space-y-2">
-          <h2 className="text-sm font-bold text-gray-300">Кто тренируется?</h2>
-          <AthletePicker athletes={allAthletes} selectedIds={athleteIds} onChange={setPickedAthleteIds} />
+      <div className="max-w-md mx-auto space-y-4">
+        <div className="bg-card-dark border border-border-dark rounded-2xl p-5 sm:p-6 space-y-5">
+          <h2 className="text-sm font-bold text-gray-300">Когда тренировка?</h2>
+          <DatePicker
+            value={startDate}
+            workoutDates={new Set(logs.map(log => log.date))}
+            onChange={next => {
+              setStartDate(next);
+              setPickedAthleteIds(null);
+            }}
+          />
         </div>
 
-        {shown.length > 0 && (
-          <div className="bg-black/30 border border-border-dark rounded-lg p-3 text-sm">
-            <p className="font-bold text-white">
-              {unsavedDraft ? 'Есть несохранённая тренировка' : 'За эту дату тренировка уже записана'}
-            </p>
-            <p className="text-gray-400 mt-1">{shown.map(ex => ex.name).join(', ')}</p>
+        {dayWorkouts.map(workout => (
+          <button
+            key={getSessionKey(workout.date, workout.athleteIds)}
+            type="button"
+            onClick={() => openSession(workout)}
+            className="w-full text-left bg-card-dark border border-border-dark hover:border-gray-500 rounded-2xl p-4 flex items-center gap-3 cursor-pointer transition-colors"
+          >
+            <div className="flex-1 min-w-0">
+              <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-lg font-black text-white">
+                {allAthletes
+                  .filter(a => workout.athleteIds.includes(a.id))
+                  .map(a => (
+                    <span key={a.id} className="inline-flex items-center gap-1.5">
+                      <span className={`w-2.5 h-2.5 rounded-full ${getAthleteStyle(a.id).solid}`} />
+                      {a.name}
+                    </span>
+                  ))}
+              </p>
+              <p className="text-sm text-gray-400 mt-1">{toExercises(workout.exerciseIds).map(ex => ex.name).join(', ')}</p>
+              <p className={`text-sm font-bold mt-1 ${workout.saved ? 'text-gray-400' : 'text-amber-400'}`}>
+                {workout.saved ? 'Сохранена' : 'Не сохранена, нажмите, чтобы продолжить'}
+              </p>
+            </div>
+            <ChevronRight className="h-5 w-5 text-gray-500 shrink-0" />
+          </button>
+        ))}
+
+        {freeAthletes.length > 0 && (
+          <div className="bg-card-dark border border-border-dark rounded-2xl p-5 sm:p-6 space-y-4">
+            <h2 className="text-sm font-bold text-gray-300">
+              {dayWorkouts.length > 0 ? 'Ещё одна тренировка в этот день' : 'Кто тренируется?'}
+            </h2>
+            <AthletePicker athletes={freeAthletes} selectedIds={athleteIds} onChange={setPickedAthleteIds} />
+            <button
+              type="button"
+              disabled={athleteIds.length === 0}
+              onClick={() =>
+                openSession({
+                  step: 'pick',
+                  date: startDate,
+                  athleteIds,
+                  exerciseIds: [],
+                  inputs: {},
+                  knownLogKeys: [],
+                  saved: false,
+                  touchedOn: startDate,
+                })
+              }
+              className="w-full inline-flex items-center justify-center gap-2 bg-accent-lime hover:bg-lime-400 disabled:opacity-40 text-black font-black text-base rounded-xl px-6 py-4 cursor-pointer transition-colors"
+            >
+              <Play className="h-5 w-5 fill-black" />
+              {athleteIds.length === 0 ? 'Отметьте, кто тренируется' : 'Начать тренировку'}
+            </button>
           </div>
         )}
-
-        <button
-          type="button"
-          disabled={athleteIds.length === 0}
-          onClick={handleStart}
-          className="w-full inline-flex items-center justify-center gap-2 bg-accent-lime hover:bg-lime-400 disabled:opacity-40 text-black font-black text-base rounded-xl px-6 py-4 cursor-pointer transition-colors"
-        >
-          <Play className="h-5 w-5 fill-black" />
-          {athleteIds.length === 0 ? 'Отметьте, кто тренируется' : unsavedDraft ? 'Продолжить тренировку' : saved.length > 0 ? 'Открыть тренировку' : 'Начать тренировку'}
-        </button>
       </div>
     );
   }
 
-  const athleteIds = session.athleteIds ?? getDefaultAthleteIds(date);
+  const { date, athleteIds } = session;
   const athletes = allAthletes.filter(a => athleteIds.includes(a.id));
 
   const isClosedFor = (athleteId: string, exerciseId: string) =>
     closed.some(c => c.athleteId === athleteId && c.exerciseId === exerciseId);
 
-  const isAlreadySaved = loggedExercises(date).length > 0;
+  const isAlreadySaved = getLogs(date, athleteIds).length > 0;
 
   // ---------- Step 2: exercises ----------
   if (session.step === 'pick') {
@@ -259,7 +304,7 @@ export default function WorkoutTracker({
 
     return (
       <ExercisePicker
-        dateLabel={formatDate(date)}
+        dateLabel={`${getNames(athleteIds)} · ${formatDate(date)}`}
         exercises={exercises}
         selectedIds={session.exerciseIds}
         closedForAllIds={exercises.filter(ex => athletes.every(a => isClosedFor(a.id, ex.id))).map(ex => ex.id)}
@@ -273,7 +318,8 @@ export default function WorkoutTracker({
   }
 
   // ---------- Step 3: sets for each athlete ----------
-  const sessionExercises = session.exerciseIds.map(findExercise).filter((ex): ex is Exercise => !!ex);
+  const sessionExercises = toExercises(session.exerciseIds);
+  const workoutId = getLogs(date, athleteIds)[0]?.workoutId ?? `day_${getSessionKey(date, athleteIds)}`;
 
   const findSavedLog = (exerciseId: string, athleteId: string) =>
     logs.find(log => log.date === date && log.exerciseId === exerciseId && log.athleteId === athleteId);
@@ -316,7 +362,7 @@ export default function WorkoutTracker({
       return [{
         id: existing?.id ?? `log_${Date.now()}_${ex.id}_${athlete.id}`,
         date,
-        workoutId: existing?.workoutId ?? `day_${date}`,
+        workoutId: existing?.workoutId ?? workoutId,
         exerciseId: ex.id,
         athleteId: athlete.id,
         weight,
@@ -337,11 +383,8 @@ export default function WorkoutTracker({
       setConfirmDelete(true);
       return;
     }
-    onDeleteWorkout(date);
-    setState(prev => {
-      const { [date]: _removed, ...sessions } = prev.sessions;
-      return { activeDate: null, sessions };
-    });
+    if (isAlreadySaved) onDeleteWorkout(date, athleteIds);
+    removeSession(getSessionKey(date, athleteIds));
   };
 
   return (
@@ -356,7 +399,7 @@ export default function WorkoutTracker({
           <ChevronLeft className="h-5 w-5" />
         </button>
         <div className="flex-1 min-w-0">
-          <h2 className="text-lg font-black text-white leading-tight">Тренировка</h2>
+          <h2 className="text-lg font-black text-white leading-tight">{getNames(athleteIds)}</h2>
           <p className="text-sm text-gray-400">{formatDate(date)}</p>
         </div>
         <button
@@ -368,12 +411,6 @@ export default function WorkoutTracker({
           Упражнения
         </button>
       </div>
-
-      <AthletePicker
-        athletes={allAthletes}
-        selectedIds={athleteIds}
-        onChange={ids => updateSession({ athleteIds: ids, saved: false })}
-      />
 
       {sessionExercises.map((ex, idx) => {
         const item = findCatalogItem(ex);
@@ -498,22 +535,20 @@ export default function WorkoutTracker({
       })}
 
       <div className="sticky bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-10 bg-card-dark p-3 rounded-xl border border-border-dark shadow-2xl flex items-center gap-2">
-        {isAlreadySaved && (
-          <button
-            type="button"
-            onClick={handleDelete}
-            onBlur={() => setConfirmDelete(false)}
-            aria-label="Удалить тренировку"
-            className={`shrink-0 min-h-12 inline-flex items-center gap-2 text-sm font-bold px-4 rounded-lg border cursor-pointer ${
-              confirmDelete
-                ? 'bg-red-600 hover:bg-red-500 text-white border-red-500'
-                : 'bg-red-950/30 hover:bg-red-900/40 text-red-400 border-red-900/50'
-            }`}
-          >
-            <Trash2 className="h-4 w-4" />
-            {confirmDelete ? 'Точно удалить?' : <span className="hidden sm:inline">Удалить</span>}
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={handleDelete}
+          onBlur={() => setConfirmDelete(false)}
+          aria-label="Удалить тренировку"
+          className={`shrink-0 min-h-12 inline-flex items-center gap-2 text-sm font-bold px-4 rounded-lg border cursor-pointer ${
+            confirmDelete
+              ? 'bg-red-600 hover:bg-red-500 text-white border-red-500'
+              : 'bg-red-950/30 hover:bg-red-900/40 text-red-400 border-red-900/50'
+          }`}
+        >
+          <Trash2 className="h-4 w-4" />
+          {confirmDelete ? 'Точно удалить?' : <span className="hidden sm:inline">Удалить</span>}
+        </button>
         <button
           type="button"
           onClick={handleSave}
