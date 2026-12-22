@@ -61,7 +61,11 @@ export default function ExercisePicker({
     return (filter === 'Все' || group === filter) && normalize(ex.name).includes(normalize(query.trim()));
   };
 
-  const ownVisible = exercises.filter(isVisible);
+  // Exercises closed for everyone go last
+  const isClosedForAll = (ex: Exercise) => closedForAllIds.includes(ex.id);
+  const ownVisible = exercises
+    .filter(isVisible)
+    .sort((a, b) => Number(isClosedForAll(a)) - Number(isClosedForAll(b)));
   const libraryVisible = library.filter(isVisible);
 
   const selectedNames = selectedIds
@@ -105,7 +109,7 @@ export default function ExercisePicker({
               {order + 1}
             </span>
           )}
-          {closedForAllIds.includes(ex.id) && (
+          {isClosedForAll(ex) && (
             <span className="absolute top-2 left-2 inline-flex items-center gap-1 bg-black/80 text-gray-300 text-[11px] font-bold px-2 py-1 rounded-md">
               <Lock className="h-3 w-3" /> закрыто
             </span>
@@ -256,7 +260,7 @@ export default function ExercisePicker({
       <div className="sticky bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-10 bg-card-dark border border-border-dark rounded-xl p-3 shadow-2xl flex flex-col sm:flex-row sm:items-center gap-3">
         <div className="flex-1 min-w-0">
           {selectedNames.length === 0 ? (
-            <p className="text-sm text-gray-400">Нажмите на упражнения, которые будете делать</p>
+            <p className="text-sm text-gray-400">Отметьте нужные упражнения</p>
           ) : (
               <div className="flex gap-1.5 overflow-x-auto" aria-label={`Выбрано: ${selectedNames.length}`}>
                 {selectedNames.map(ex => (
