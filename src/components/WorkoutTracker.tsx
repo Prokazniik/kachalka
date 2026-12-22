@@ -9,7 +9,7 @@ import { Athlete, Exercise, LogEntry, ClosedExercise } from '../types';
 import { findPreviousResult } from '../services/dbService';
 import { getAthleteGroups } from '../services/workouts';
 import { logKey } from '../services/syncQueue';
-import { LIBRARY_EXERCISES, findCatalogItem } from '../services/exerciseCatalog';
+import { LIBRARY_EXERCISES, createExerciseId, findCatalogItem } from '../services/exerciseCatalog';
 import {
   SessionState,
   SetInput,
@@ -33,6 +33,8 @@ interface WorkoutTrackerProps {
   onDeleteWorkout: (date: string, athleteIds: string[]) => void;
   onToggleCloseExercise: (athleteId: string, exerciseId: string) => void;
   onAddExercise: (exercise: Exercise) => void;
+  deletedExerciseIds: string[];
+  onRestoreExercise: (exerciseId: string) => void;
 }
 
 const inputKey = (exerciseId: string, athleteId: string) => `${exerciseId}_${athleteId}`;
@@ -97,6 +99,8 @@ export default function WorkoutTracker({
   onDeleteWorkout,
   onToggleCloseExercise,
   onAddExercise,
+  deletedExerciseIds,
+  onRestoreExercise,
 }: WorkoutTrackerProps) {
   const [state, setState] = useState<SessionState>(loadSessionState);
   const [startDate, setStartDate] = useState(() => (state.activeKey && state.sessions[state.activeKey]?.date) || toLocalDateString(new Date()));
@@ -280,18 +284,21 @@ export default function WorkoutTracker({
 
   // ---------- Step 2: exercises ----------
   if (session.step === 'pick') {
-    const handleToggle = (id: string) =>
+    const handleToggle = (id: string) => {
+      // Picking a deleted exercise again, from the library or by name, brings it back
+      if (deletedExerciseIds.includes(id) && !session.exerciseIds.includes(id)) onRestoreExercise(id);
       updateSession({
         saved: false,
         exerciseIds: session.exerciseIds.includes(id)
           ? session.exerciseIds.filter(x => x !== id)
           : [...session.exerciseIds, id],
       });
+    };
 
-    const handleAdd = (name: string, weight: number, reps: number, sets: number) => {
+    const handleAdd = (name: string, weight: number, reps: number, sets: number, pictureKey: string | null) => {
       const existing = exercises.find(ex => ex.name.toLowerCase() === name.toLowerCase());
       const exercise = existing ?? {
-        id: `ex_${Date.now()}`,
+        id: createExerciseId(pictureKey),
         name,
         defaultWeight: weight,
         defaultReps: reps,
@@ -306,6 +313,7 @@ export default function WorkoutTracker({
       <ExercisePicker
         dateLabel={`${getNames(athleteIds)} · ${formatDate(date)}`}
         exercises={exercises}
+        deletedIds={deletedExerciseIds}
         selectedIds={session.exerciseIds}
         closedForAllIds={exercises.filter(ex => athletes.every(a => isClosedFor(a.id, ex.id))).map(ex => ex.id)}
         isEditing={isAlreadySaved}

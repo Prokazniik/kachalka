@@ -45,6 +45,11 @@ interface StatsViewerProps {
   onUpdatePaidWorkouts?: (updatedPaid: string[]) => void;
 }
 
+// The year's grid is wider than a phone: start at its end, where the latest weeks are
+const scrollToLatest = (element: HTMLDivElement | null) => {
+  if (element) element.scrollLeft = element.scrollWidth;
+};
+
 const formatTonnage = (kg: number) => (kg >= 1000 ? `${(kg / 1000).toFixed(1)} т` : `${kg} кг`);
 const formatRubles = (amount: number) => `${amount.toLocaleString('ru-RU')} ₽`;
 
@@ -486,7 +491,7 @@ export default function StatsViewer({
             </div>
 
             {/* Heatmap Layout with scroll option on mobile */}
-            <div className="overflow-x-auto pb-2 -mx-2 px-2 scrollbar-thin scrollbar-thumb-neutral-800 scrollbar-track-transparent">
+            <div ref={scrollToLatest} className="overflow-x-auto overflow-y-hidden overscroll-x-contain pb-2 -mx-2 px-2 scrollbar-thin scrollbar-thumb-neutral-800 scrollbar-track-transparent">
               <div className="min-w-[710px] select-none">
                 {/* Month Labels Row */}
                 <div className="relative h-4 mb-1 text-[9px] text-gray-500 font-bold">
@@ -680,7 +685,7 @@ export default function StatsViewer({
                   <Award className="h-5 w-5 text-accent-lime" />
                   Личные рекорды и последние показатели ({selectedAthlete?.name})
                 </h3>
-                <div className="overflow-x-auto scrollbar-thin">
+                <div className="overflow-x-auto overflow-y-hidden overscroll-x-contain scrollbar-thin">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-border-dark/60 text-gray-500 uppercase font-bold tracking-wider text-[9px]">
@@ -988,7 +993,7 @@ function StaircaseRow({
       </div>
 
       {/* The staircase layout */}
-      <div className="flex items-end gap-1.5 overflow-x-auto pb-1 pt-1 scrollbar-thin h-[105px]">
+      <div className="flex items-end gap-1.5 overflow-x-auto overflow-y-hidden overscroll-x-contain pb-1 pt-1 scrollbar-thin h-[105px]">
         {logs.map((log, idx) => {
           const reps = log.reps;
           const sets = log.sets;

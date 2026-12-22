@@ -33,6 +33,10 @@ export interface Change {
   sessions: PaySession[];
 }
 
+// A deleted exercise is a row in the Closed sheet with this in place of an athlete. Its past results
+// stay readable, it can be brought back, and every version of the sheet's script supports it.
+export const DELETED_MARK = '_deleted';
+
 let counter = 0;
 export function createChange(parts: Partial<Omit<Change, 'id'>>): Change {
   return {

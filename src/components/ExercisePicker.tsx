@@ -6,16 +6,17 @@
 import React, { useMemo, useState } from 'react';
 import { Check, ChevronLeft, Dumbbell, Lock, Plus, Search, X } from 'lucide-react';
 import { Exercise } from '../types';
-import { LIBRARY_EXERCISES, MUSCLE_GROUPS, MuscleGroup, findCatalogItem } from '../services/exerciseCatalog';
+import { CATALOG, LIBRARY_EXERCISES, MUSCLE_GROUPS, MuscleGroup, findCatalogItem, hasChosenPicture } from '../services/exerciseCatalog';
 
 interface ExercisePickerProps {
   dateLabel: string;
   exercises: Exercise[];
+  deletedIds: string[];
   selectedIds: string[];
   closedForAllIds: string[];
   isEditing: boolean;
   onToggle: (exerciseId: string) => void;
-  onAddExercise: (name: string, weight: number, reps: number, sets: number) => void;
+  onAddExercise: (name: string, weight: number, reps: number, sets: number, pictureKey: string | null) => void;
   onBack: () => void;
   onConfirm: () => void;
 }
@@ -30,7 +31,8 @@ const normalize = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
 
 export default function ExercisePicker({
   dateLabel,
-  exercises,
+  exercises: allExercises,
+  deletedIds,
   selectedIds,
   closedForAllIds,
   isEditing,
@@ -47,9 +49,19 @@ export default function ExercisePicker({
   const [newReps, setNewReps] = useState('12');
   const [newSets, setNewSets] = useState('4');
 
+  const [pictureKey, setPictureKey] = useState<string | null>(null); // null: found by name
+  const [showPictures, setShowPictures] = useState(false);
+  const newPicture = pictureKey
+    ? CATALOG.find(item => item.key === pictureKey)
+    : newName.trim()
+      ? findCatalogItem({ name: newName })
+      : undefined;
+
+  const exercises = useMemo(() => allExercises.filter(ex => !deletedIds.includes(ex.id)), [allExercises, deletedIds]);
+
   // The library offers only what the user's own exercises do not already cover
   const library = useMemo(() => {
-    const covered = new Set(exercises.map(ex => findCatalogItem(ex)?.key));
+    const covered = new Set(exercises.filter(ex => !hasChosenPicture(ex)).map(ex => findCatalogItem(ex)?.key));
     return LIBRARY_EXERCISES.filter(ex => !covered.has(findCatalogItem(ex)?.key));
   }, [exercises]);
 
@@ -69,14 +81,16 @@ export default function ExercisePicker({
   const libraryVisible = library.filter(isVisible);
 
   const selectedNames = selectedIds
-    .map(id => [...exercises, ...LIBRARY_EXERCISES].find(ex => ex.id === id))
+    .map(id => [...allExercises, ...LIBRARY_EXERCISES].find(ex => ex.id === id))
     .filter((ex): ex is Exercise => !!ex);
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
-    onAddExercise(newName.trim(), parseFloat(newWeight) || 0, parseInt(newReps) || 0, parseInt(newSets) || 0);
+    onAddExercise(newName.trim(), parseFloat(newWeight) || 0, parseInt(newReps) || 0, parseInt(newSets) || 0, pictureKey);
     setNewName('');
+    setPictureKey(null);
+    setShowPictures(false);
     setShowAddForm(false);
     setFilter('Все');
     setQuery('');
@@ -219,6 +233,56 @@ export default function ExercisePicker({
               </label>
             ))}
           </div>
+          <div className="flex items-center gap-3">
+            {newPicture ? (
+              <img src={newPicture.image} alt="" className="w-20 h-20 rounded-lg object-cover shrink-0" />
+            ) : (
+              <span className="w-20 h-20 rounded-lg bg-input-dark flex items-center justify-center shrink-0">
+                <Dumbbell className="h-8 w-8 text-gray-600" />
+              </span>
+            )}
+            <div className="min-w-0">
+              <p className="text-sm text-gray-300">
+                {newPicture
+                  ? pictureKey
+                    ? 'Картинка выбрана'
+                    : 'Картинка подобрана по названию'
+                  : newName.trim()
+                    ? 'По названию не нашлась'
+                    : 'Картинка появится по названию'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowPictures(v => !v)}
+                className="min-h-11 text-sm font-bold text-accent-lime cursor-pointer"
+              >
+                {showPictures ? 'Скрыть картинки' : newPicture ? 'Выбрать другую' : 'Выбрать картинку'}
+              </button>
+            </div>
+          </div>
+
+          {showPictures && (
+            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 max-h-72 overflow-y-auto overscroll-contain">
+              {CATALOG.map(item => (
+                <button
+                  key={item.key}
+                  type="button"
+                  aria-label={`Картинка: ${item.name}`}
+                  aria-pressed={newPicture?.key === item.key}
+                  onClick={() => {
+                    setPictureKey(item.key);
+                    setShowPictures(false);
+                  }}
+                  className={`aspect-square rounded-lg overflow-hidden border-2 cursor-pointer ${
+                    newPicture?.key === item.key ? 'border-accent-lime' : 'border-transparent'
+                  }`}
+                >
+                  <img src={item.image} alt="" loading="lazy" className="w-full h-full object-cover" />
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -257,38 +321,40 @@ export default function ExercisePicker({
         </p>
       )}
 
-      <div className="sticky bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-10 bg-card-dark border border-border-dark rounded-xl p-3 shadow-2xl flex flex-col sm:flex-row sm:items-center gap-3">
-        <div className="flex-1 min-w-0">
-          {selectedNames.length === 0 ? (
-            <p className="text-sm text-gray-400">Отметьте нужные упражнения</p>
-          ) : (
-              <div className="flex gap-1.5 overflow-x-auto" aria-label={`Выбрано: ${selectedNames.length}`}>
-                {selectedNames.map(ex => (
-                  <button
-                    key={ex.id}
-                    type="button"
-                    onClick={() => onToggle(ex.id)}
-                    aria-label={`Убрать: ${ex.name}`}
-                    className="shrink-0 inline-flex items-center gap-1.5 bg-input-dark border border-border-dark text-gray-200 text-sm rounded-lg px-3 h-11 cursor-pointer hover:border-gray-500"
-                  >
-                    {ex.name}
-                    <X className="h-3 w-3 text-gray-500" />
-                  </button>
-                ))}
-              </div>
-          )}
+      {!showAddForm && (
+        <div className="sticky bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-10 bg-card-dark border border-border-dark rounded-xl p-3 shadow-2xl flex flex-col sm:flex-row sm:items-center gap-3">
+          <div className="flex-1 min-w-0">
+            {selectedNames.length === 0 ? (
+              <p className="text-sm text-gray-400">Отметьте нужные упражнения</p>
+            ) : (
+                <div className="flex gap-1.5 overflow-x-auto" aria-label={`Выбрано: ${selectedNames.length}`}>
+                  {selectedNames.map(ex => (
+                    <button
+                      key={ex.id}
+                      type="button"
+                      onClick={() => onToggle(ex.id)}
+                      aria-label={`Убрать: ${ex.name}`}
+                      className="shrink-0 inline-flex items-center gap-1.5 bg-input-dark border border-border-dark text-gray-200 text-sm rounded-lg px-3 h-11 cursor-pointer hover:border-gray-500"
+                    >
+                      {ex.name}
+                      <X className="h-3 w-3 text-gray-500" />
+                    </button>
+                  ))}
+                </div>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={selectedNames.length === 0}
+            onClick={onConfirm}
+            className="shrink-0 inline-flex items-center justify-center gap-2 bg-accent-lime hover:bg-lime-400 disabled:bg-input-dark disabled:text-gray-500 disabled:cursor-not-allowed text-black font-black text-sm rounded-lg px-6 h-13 cursor-pointer transition-colors"
+          >
+            <Check className="h-4 w-4 stroke-[3px]" />
+            {isEditing ? 'Готово' : 'Создать тренировку'}
+            {selectedNames.length > 0 && ` (${selectedNames.length})`}
+          </button>
         </div>
-        <button
-          type="button"
-          disabled={selectedNames.length === 0}
-          onClick={onConfirm}
-          className="shrink-0 inline-flex items-center justify-center gap-2 bg-accent-lime hover:bg-lime-400 disabled:bg-input-dark disabled:text-gray-500 disabled:cursor-not-allowed text-black font-black text-sm rounded-lg px-6 h-13 cursor-pointer transition-colors"
-        >
-          <Check className="h-4 w-4 stroke-[3px]" />
-          {isEditing ? 'Готово' : 'Создать тренировку'}
-          {selectedNames.length > 0 && ` (${selectedNames.length})`}
-        </button>
-      </div>
+      )}
     </div>
   );
 }

@@ -18,6 +18,7 @@ import APPS_SCRIPT_CODE_TEMPLATE from '../apps-script/Code.gs?raw';
 import {
   AppData,
   Change,
+  DELETED_MARK,
   addPending,
   applyChange,
   createChange,
@@ -30,6 +31,7 @@ import {
 } from './services/syncQueue';
 import { toLocalDateString } from './services/sessionStore';
 import WorkoutTracker from './components/WorkoutTracker';
+import ExerciseManager from './components/ExerciseManager';
 import StatsViewer from './components/StatsViewer';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -217,7 +219,6 @@ export default function App() {
           </div>
           <div>
             <h1 className="text-2xl font-black italic text-accent-lime tracking-tight">КАЧАЛКА</h1>
-            <span className="text-[10px] text-gray-400 font-bold uppercase tracking-widest font-mono">Coach Pro v1.0</span>
           </div>
           <div className="space-y-2 mt-4">
             <div className="flex items-center justify-center gap-2 text-sm font-semibold text-gray-200">
@@ -244,7 +245,6 @@ export default function App() {
             </div>
             <div>
               <h1 className="font-black italic text-lg sm:text-xl tracking-tighter text-accent-lime leading-none">КАЧАЛКА</h1>
-              <span className="text-[10px] text-gray-500 font-bold uppercase tracking-widest font-mono">Coach Pro v1.0</span>
             </div>
           </div>
 
@@ -450,6 +450,13 @@ export default function App() {
     commit(createChange({ addExercises: [exercise] }));
   };
 
+  const deletedExerciseIds = (data?.closed ?? []).filter(c => c.athleteId === DELETED_MARK).map(c => c.exerciseId);
+
+  const handleSetExerciseDeleted = (exerciseId: string, deleted: boolean) => {
+    const closedAt = deleted ? toLocalDateString(new Date()) : null;
+    commit(createChange({ closed: [{ athleteId: DELETED_MARK, exerciseId, closedAt }] }));
+  };
+
   // Toggle closed status for an athlete's exercise
   const handleToggleCloseExercise = (athleteId: string, exerciseId: string) => {
     const isClosed = data?.closed.some(c => c.athleteId === athleteId && c.exerciseId === exerciseId);
@@ -486,7 +493,6 @@ export default function App() {
               </div>
               <div className="hidden sm:block">
                 <h1 className="font-black italic text-lg sm:text-xl tracking-tighter text-accent-lime leading-none">КАЧАЛКА</h1>
-                <span className="text-[10px] text-gray-500 font-bold uppercase tracking-widest font-mono">Coach Pro v1.0</span>
               </div>
             </div>
 
@@ -497,7 +503,10 @@ export default function App() {
               ] as const).map(([tab, label, Icon]) => (
                 <button
                   key={tab}
-                  onClick={() => setActiveTab(tab)}
+                  onClick={() => {
+                    setActiveTab(tab);
+                    window.scrollTo(0, 0);
+                  }}
                   aria-current={activeTab === tab ? 'page' : undefined}
                   className={`h-10 flex items-center gap-1.5 px-2.5 sm:px-4 text-[13px] font-bold rounded-lg cursor-pointer transition-colors ${
                     activeTab === tab ? 'bg-accent-lime text-black' : 'text-gray-400 hover:text-white'
@@ -568,7 +577,7 @@ export default function App() {
       </header>
 
       {/* Main Workspace Body with Transitions */}
-      <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 w-full">
+      <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] w-full">
         {syncStatus === 'failed' && data && (
           <div role="alert" className="mb-5 flex flex-col sm:flex-row sm:items-center gap-3 bg-red-950/40 border border-red-500/40 rounded-xl p-4 text-sm text-red-200">
             <AlertTriangle className="h-5 w-5 text-red-400 shrink-0" />
@@ -602,13 +611,15 @@ export default function App() {
                   onDeleteWorkout={handleDeleteWorkout}
                   onToggleCloseExercise={handleToggleCloseExercise}
                   onAddExercise={handleAddExercise}
+                  deletedExerciseIds={deletedExerciseIds}
+                  onRestoreExercise={id => handleSetExerciseDeleted(id, false)}
                 />
               )}
 
               {activeTab === 'stats' && (
                 <StatsViewer
                   athletes={data.athletes}
-                  exercises={data.exercises}
+                  exercises={data.exercises.filter(ex => !deletedExerciseIds.includes(ex.id))}
                   logs={data.logs}
                   paidWorkouts={data.paidWorkouts || []}
                   onUpdatePaidWorkouts={handleUpdatePaidWorkouts}
@@ -621,21 +632,32 @@ export default function App() {
 
       {/* Settings Modal */}
       {showSettingsModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="bg-card-dark border border-border-dark rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl relative">
+        <div className="fixed inset-0 z-50 flex items-center justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] bg-black/80 backdrop-blur-sm">
+          <div className="bg-card-dark border border-border-dark rounded-2xl max-w-lg w-full max-h-full overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-5 shadow-2xl">
             <div className="flex justify-between items-center pb-2 border-b border-border-dark">
               <h3 className="text-lg font-black text-white uppercase tracking-tight flex items-center gap-2">
                 <Settings className="h-5 w-5 text-accent-lime" />
-                Настройки подключения
+                Настройки
               </h3>
               <button 
                 onClick={() => setShowSettingsModal(false)}
-                className="text-gray-500 hover:text-white text-sm"
+                aria-label="Закрыть настройки"
+                className="w-11 h-11 -mr-2 text-gray-400 hover:text-white text-lg cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
+            {data && (
+              <ExerciseManager
+                exercises={data.exercises}
+                logs={data.logs}
+                deletedIds={deletedExerciseIds}
+                onSetDeleted={handleSetExerciseDeleted}
+              />
+            )}
+
+            <h4 className="text-base font-black text-white pt-2 border-t border-border-dark">Google Таблица</h4>
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block">ID Google Таблицы</label>
@@ -697,20 +719,13 @@ export default function App() {
                 Отмена
               </button>
             </div>
+
+            <a href="https://repdb.co" target="_blank" rel="noreferrer" className="block text-center text-xs text-gray-500 hover:text-gray-300 underline">
+              Exercise data by RepDB (repdb.co)
+            </a>
           </div>
         </div>
       )}
-
-      {/* Humble Footer */}
-      <footer className="bg-black/40 border-t border-border-dark py-6 mt-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-xs text-gray-500 font-mono space-y-1">
-          <div>КАЧАЛКА Coach Pro MVP — дневник тренировок</div>
-          <div>
-            <a href="https://repdb.co" target="_blank" rel="noreferrer" className="hover:text-gray-300 underline">Exercise data by RepDB (repdb.co)</a>
-          </div>
-          <div className="text-[10px] text-gray-600">Spreadsheet ID: <span className="font-mono">{getActiveSpreadsheetId()}</span></div>
-        </div>
-      </footer>
     </div>
   );
 }
