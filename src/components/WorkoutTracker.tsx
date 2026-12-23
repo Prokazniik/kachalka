@@ -7,7 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Dumbbell, LayoutGrid, Lock, Play, RotateCcw, Trash2, Unlock } from 'lucide-react';
 import { Athlete, Exercise, LogEntry, ClosedExercise } from '../types';
 import { findPreviousResult } from '../services/dbService';
-import { getAthleteGroups } from '../services/workouts';
+import { getAthleteGroups, getLastWorkouts } from '../services/workouts';
 import { logKey } from '../services/syncQueue';
 import { LIBRARY_EXERCISES, createExerciseId, findCatalogItem } from '../services/exerciseCatalog';
 import {
@@ -23,6 +23,7 @@ import AthletePicker from './AthletePicker';
 import DatePicker from './DatePicker';
 import { getAthleteStyle } from '../services/athleteStyles';
 import ExercisePicker from './ExercisePicker';
+import LastWorkoutDialog from './LastWorkoutDialog';
 
 interface WorkoutTrackerProps {
   athletes: Athlete[];
@@ -102,6 +103,7 @@ export default function WorkoutTracker({
   deletedExerciseIds,
   onRestoreExercise,
 }: WorkoutTrackerProps) {
+  const [showLast, setShowLast] = useState(false);
   const [state, setState] = useState<SessionState>(loadSessionState);
   const [startDate, setStartDate] = useState(() => (state.activeKey && state.sessions[state.activeKey]?.date) || toLocalDateString(new Date()));
   const [pickedAthleteIds, setPickedAthleteIds] = useState<string[] | null>(null);
@@ -309,19 +311,33 @@ export default function WorkoutTracker({
       if (!session.exerciseIds.includes(exercise.id)) handleToggle(exercise.id);
     };
 
+    const lastWorkouts = getLastWorkouts(logs, athleteIds, date);
+
     return (
-      <ExercisePicker
-        dateLabel={`${getNames(athleteIds)} · ${formatDate(date)}`}
-        exercises={exercises}
-        deletedIds={deletedExerciseIds}
-        selectedIds={session.exerciseIds}
-        closedForAllIds={exercises.filter(ex => athletes.every(a => isClosedFor(a.id, ex.id))).map(ex => ex.id)}
-        isEditing={isAlreadySaved}
-        onToggle={handleToggle}
-        onAddExercise={handleAdd}
-        onBack={closeSession}
-        onConfirm={() => updateSession({ step: 'log' })}
-      />
+      <>
+        <ExercisePicker
+          dateLabel={`${getNames(athleteIds)} · ${formatDate(date)}`}
+          exercises={exercises}
+          deletedIds={deletedExerciseIds}
+          selectedIds={session.exerciseIds}
+          closedForAllIds={exercises.filter(ex => athletes.every(a => isClosedFor(a.id, ex.id))).map(ex => ex.id)}
+          isEditing={isAlreadySaved}
+          onToggle={handleToggle}
+          onAddExercise={handleAdd}
+          onBack={closeSession}
+          onConfirm={() => updateSession({ step: 'log' })}
+          onShowLast={lastWorkouts.length > 0 ? () => setShowLast(true) : undefined}
+        />
+        {showLast && (
+          <LastWorkoutDialog
+            workouts={lastWorkouts}
+            athletes={athletes}
+            exercises={[...exercises, ...LIBRARY_EXERCISES]}
+            formatDate={formatDate}
+            onClose={() => setShowLast(false)}
+          />
+        )}
+      </>
     );
   }
 

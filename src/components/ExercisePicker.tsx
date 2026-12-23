@@ -4,7 +4,7 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import { Check, ChevronLeft, Dumbbell, Lock, Plus, Search, X } from 'lucide-react';
+import { Check, ChevronLeft, Dumbbell, History, Lock, Plus, Search, X } from 'lucide-react';
 import { Exercise } from '../types';
 import { CATALOG, LIBRARY_EXERCISES, MUSCLE_GROUPS, MuscleGroup, findCatalogItem, hasChosenPicture } from '../services/exerciseCatalog';
 
@@ -19,6 +19,7 @@ interface ExercisePickerProps {
   onAddExercise: (name: string, weight: number, reps: number, sets: number, pictureKey: string | null) => void;
   onBack: () => void;
   onConfirm: () => void;
+  onShowLast?: () => void; // absent when there is no earlier workout
 }
 
 const OTHER_GROUP = 'Другое';
@@ -40,6 +41,7 @@ export default function ExercisePicker({
   onAddExercise,
   onBack,
   onConfirm,
+  onShowLast,
 }: ExercisePickerProps) {
   const [filter, setFilter] = useState<Filter>('Все');
   const [query, setQuery] = useState('');
@@ -343,16 +345,29 @@ export default function ExercisePicker({
                 </div>
             )}
           </div>
-          <button
-            type="button"
-            disabled={selectedNames.length === 0}
-            onClick={onConfirm}
-            className="shrink-0 inline-flex items-center justify-center gap-2 bg-accent-lime hover:bg-lime-400 disabled:bg-input-dark disabled:text-gray-500 disabled:cursor-not-allowed text-black font-black text-sm rounded-lg px-6 h-13 cursor-pointer transition-colors"
-          >
-            <Check className="h-4 w-4 stroke-[3px]" />
-            {isEditing ? 'Готово' : 'Создать тренировку'}
-            {selectedNames.length > 0 && ` (${selectedNames.length})`}
-          </button>
+          <div className="flex gap-2">
+            {onShowLast && (
+              <button
+                type="button"
+                onClick={onShowLast}
+                aria-label="Прошлая тренировка"
+                title="Прошлая тренировка"
+                className="shrink-0 w-13 h-13 inline-flex items-center justify-center bg-input-dark border border-border-dark text-accent-lime rounded-lg cursor-pointer hover:border-gray-500"
+              >
+                <History className="h-5 w-5" />
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={selectedNames.length === 0}
+              onClick={onConfirm}
+              className="flex-1 inline-flex items-center justify-center gap-2 bg-accent-lime hover:bg-lime-400 disabled:bg-input-dark disabled:text-gray-500 disabled:cursor-not-allowed text-black font-black text-sm rounded-lg px-6 h-13 cursor-pointer transition-colors"
+            >
+              <Check className="h-4 w-4 stroke-[3px]" />
+              {isEditing ? 'Готово' : 'Создать тренировку'}
+              {selectedNames.length > 0 && ` (${selectedNames.length})`}
+            </button>
+          </div>
         </div>
       )}
     </div>

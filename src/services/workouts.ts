@@ -20,3 +20,27 @@ export function getAthleteGroups(logs: LogEntry[], date: string): string[][] {
     return [...rest, [...new Set([...overlapping.flat(), ...own])]];
   }, []);
 }
+
+export interface PastWorkout {
+  date: string;
+  athleteIds: string[];
+  logs: LogEntry[];
+}
+
+// The latest workout of each athlete before the date. Athletes who trained on the same day share one entry.
+export function getLastWorkouts(logs: LogEntry[], athleteIds: string[], before: string): PastWorkout[] {
+  const byDate = new Map<string, string[]>();
+  athleteIds.forEach(id => {
+    const dates = logs.filter(log => log.athleteId === id && log.date < before).map(log => log.date);
+    if (dates.length === 0) return;
+    const last = dates.reduce((a, b) => (a > b ? a : b));
+    byDate.set(last, [...(byDate.get(last) ?? []), id]);
+  });
+  return [...byDate]
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([date, ids]) => ({
+      date,
+      athleteIds: ids,
+      logs: logs.filter(log => log.date === date && ids.includes(log.athleteId)),
+    }));
+}
