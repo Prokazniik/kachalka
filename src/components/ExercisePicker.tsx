@@ -346,6 +346,16 @@ export default function ExercisePicker({
             )}
           </div>
           <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={selectedNames.length === 0}
+              onClick={onConfirm}
+              className="flex-1 inline-flex items-center justify-center gap-2 bg-accent-lime hover:bg-lime-400 disabled:bg-input-dark disabled:text-gray-500 disabled:cursor-not-allowed text-black font-black text-sm rounded-lg px-6 h-13 cursor-pointer transition-colors"
+            >
+              <Check className="h-4 w-4 stroke-[3px]" />
+              {isEditing ? 'Готово' : 'Создать тренировку'}
+              {selectedNames.length > 0 && ` (${selectedNames.length})`}
+            </button>
             {onShowLast && (
               <button
                 type="button"
@@ -357,16 +367,6 @@ export default function ExercisePicker({
                 <History className="h-5 w-5" />
               </button>
             )}
-            <button
-              type="button"
-              disabled={selectedNames.length === 0}
-              onClick={onConfirm}
-              className="flex-1 inline-flex items-center justify-center gap-2 bg-accent-lime hover:bg-lime-400 disabled:bg-input-dark disabled:text-gray-500 disabled:cursor-not-allowed text-black font-black text-sm rounded-lg px-6 h-13 cursor-pointer transition-colors"
-            >
-              <Check className="h-4 w-4 stroke-[3px]" />
-              {isEditing ? 'Готово' : 'Создать тренировку'}
-              {selectedNames.length > 0 && ` (${selectedNames.length})`}
-            </button>
           </div>
         </div>
       )}
